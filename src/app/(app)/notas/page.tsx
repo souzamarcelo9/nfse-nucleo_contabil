@@ -1,0 +1,75 @@
+"use client";
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { Download } from "lucide-react";
+import { where } from "firebase/firestore";
+import JSZip from "jszip";
+import { useApp } from "@/context/AuthContext";
+import { useColecao, orderBy, limit } from "@/lib/useColecao";
+import { api, salvarBlob } from "@/lib/api";
+import { Alerta, Carregando, SeloStatus, Titulo, Vazio } from "@/components/ui";
+import { formatarData } from "@/lib/formatos";
+import { formatarMoeda } from "@/lib/nfse/util";
+
+export default function Notas() {
+  const { escritorioId, empresa, empresas } = useApp();
+  const [todas, setTodas] = useState(false);
+  const [status, setStatus] = useState(""); const [q, setQ] = useState("");
+  const [de, setDe] = useState(""); const [ate, setAte] = useState("");
+  const [zipando, setZipando] = useState(false); const [msg, setMsg] = useState("");
+  const restr = todas || !empresa ? [] : [where("empresaId", "==", empresa.id)];
+  const { dados, carregando, erro } = useColecao<any>(escritorioId ? `escritorios/${escritorioId}/notas` : null, ...restr, orderBy("criadoEm", "desc"), limit(300));
+
+  const lista = useMemo(() => dados.filter((n) => {
+    if (status && n.status !== status) return false;
+    const d = n.criadoEm?.toDate?.(); const iso = d ? new Date(d.getTime() - 3 * 3600e3).toISOString().slice(0, 10) : "";
+    if (de && iso < de) return false; if (ate && iso > ate) return false;
+    const s = q.trim().toLowerCase();
+    return !s || [n.tomador?.nome, n.tomador?.cpfCnpj, n.numeroNfse, n.empresaNome].some((v) => String(v || "").toLowerCase().includes(s));
+  }), [dados, status, q, de, ate]);
+  const total = lista.filter((n) => n.status === "autorizada").reduce((a, n) => a + (n.valor || 0), 0);
+
+  async function exportarXml() {
+    const alvo = lista.filter((n) => n.status === "autorizada" || n.status === "cancelada");
+    if (!alvo.length) return setMsg("Nenhuma nota autorizada/cancelada no filtro.");
+    setZipando(true); setMsg("");
+    try {
+      const zip = new JSZip(); let falhas = 0;
+      for (const n of alvo) {
+        try { const b = await api<Blob>(`/api/e/${escritorioId}/notas/${n.id}/xml?tipo=nfse`, { blob: true }); zip.file(`${n.empresaCnpj}/${n.numeroNfse || n.id}-nfse.xml`, b); } catch { falhas++; }
+      }
+      salvarBlob(await zip.generateAsync({ type: "blob" }), `nfse-xml-${new Date().toISOString().slice(0, 10)}.zip`);
+      if (falhas) setMsg(`${falhas} nota(s) sem XML disponível ficaram de fora.`);
+    } finally { setZipando(false); }
+  }
+
+  return (
+    <>
+      <Titulo titulo="Notas emitidas" sub={todas ? "Todas as empresas do escritório" : empresa?.razaoSocial} acao={<button className="btn-secondary" onClick={exportarXml} disabled={zipando}><Download size={15} /> {zipando ? "Gerando ZIP…" : "Exportar XMLs (ZIP)"}</button>} />
+      <div className="card p-4 mb-4 grid sm:grid-cols-5 gap-3 items-end">
+        <input className="input sm:col-span-2" placeholder="Buscar tomador, CPF/CNPJ ou número" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select className="input" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option><option value="autorizada">Autorizadas</option><option value="cancelada">Canceladas</option><option value="rejeitada">Rejeitadas</option><option value="erro">Falhas</option></select>
+        <input className="input" type="date" value={de} onChange={(e) => setDe(e.target.value)} aria-label="De" />
+        <input className="input" type="date" value={ate} onChange={(e) => setAte(e.target.value)} aria-label="Até" />
+        {empresas.length > 1 && <label className="text-sm flex items-center gap-2 sm:col-span-5"><input type="checkbox" checked={todas} onChange={(e) => setTodas(e.target.checked)} /> Mostrar todas as empresas</label>}
+      </div>
+      {msg && <div className="mb-3"><Alerta tom="aviso">{msg}</Alerta></div>}
+      {erro && <Alerta tom="erro">{erro}</Alerta>}
+      <div className="card overflow-x-auto">
+        {carregando ? <Carregando /> : lista.length === 0 ? <Vazio titulo="Nenhuma nota encontrada" /> : (
+          <table className="w-full"><thead><tr><th className="th">Nº</th><th className="th">Data</th>{todas && <th className="th">Empresa</th>}<th className="th">Tomador</th><th className="th text-right">Valor</th><th className="th">Status</th></tr></thead>
+            <tbody>{lista.map((n) => (
+              <tr key={n.id} className="hover:bg-ink-50">
+                <td className="td"><Link className="font-semibold text-brand-800 hover:underline" href={`/notas/${n.id}`}>{n.numeroNfse || "—"}</Link></td>
+                <td className="td">{formatarData(n.criadoEm)}</td>
+                {todas && <td className="td">{n.empresaNome}</td>}
+                <td className="td">{n.tomador?.nome || "Não identificado"}</td>
+                <td className="td text-right tabular-nums">{formatarMoeda(n.valor || 0)}</td>
+                <td className="td"><SeloStatus status={n.status} /></td>
+              </tr>))}</tbody></table>
+        )}
+      </div>
+      {lista.length > 0 && <p className="text-xs text-ink-500 mt-2">{lista.length} nota(s) · autorizadas somam {formatarMoeda(total)} (últimas 300 carregadas)</p>}
+    </>
+  );
+}

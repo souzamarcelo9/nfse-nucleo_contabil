@@ -1,0 +1,88 @@
+export type Ambiente = "homologacao" | "producao";
+
+/** Rótulos do ambiente. No Sistema Nacional "homologação" e "produção restrita"
+ * são o mesmo ambiente de testes (sem validade fiscal). */
+export const AMBIENTES: Record<Ambiente, { rotulo: string; curto: string; fiscal: boolean }> = {
+  homologacao: { rotulo: "Produção restrita (testes, sem validade fiscal)", curto: "Produção restrita", fiscal: false },
+  producao: { rotulo: "Produção (validade fiscal)", curto: "Produção", fiscal: true },
+};
+
+export type RegimeId = "simples_me_epp";
+
+export interface Endereco {
+  cep?: string;
+  logradouro?: string;
+  numero?: string;
+  complemento?: string;
+  bairro?: string;
+  municipio?: string;
+  uf?: string;
+  codigoMunicipio?: string;
+}
+
+export interface ServicoFavorito {
+  id: string;
+  apelido: string;
+  cTribNac: string;
+  cTribMun?: string;
+  discriminacao?: string;
+  valor?: number;
+}
+
+export interface CertificadoMeta {
+  status: "configurado" | "ausente";
+  titular?: string;
+  cnpj?: string | null;
+  validoAte?: string;
+  atualizadoEm?: string;
+}
+
+export interface Empresa {
+  id: string;
+  cnpj: string;
+  razaoSocial: string;
+  nomeFantasia?: string;
+  inscricaoMunicipal?: string;
+  email?: string;
+  telefone?: string;
+  endereco?: Endereco;
+  codigoMunicipio: string; // IBGE do município emissor (por ora só São Paulo)
+  regime: RegimeId;
+  regApTribSN: number; // 1 = tudo apurado pelo Simples Nacional
+  pTotTribSN: number; // % aproximado de tributos (alíquota efetiva do Simples)
+  ambiente: Ambiente;
+  cTribNacPadrao?: string;
+  cTribMunPadrao?: string;
+  servicosFavoritos?: ServicoFavorito[];
+  certificado?: CertificadoMeta;
+  // Aprendidos automaticamente na primeira emissão aceita:
+  nfseEnviaIM?: boolean;
+  nfseAssinatura?: "sha1" | "sha256";
+  ativo?: boolean;
+}
+
+export interface TomadorNota {
+  cpfCnpj: string;
+  nome: string;
+  email?: string;
+  fone?: string;
+}
+
+export type StatusNota = "processando" | "autorizada" | "rejeitada" | "cancelada" | "erro";
+
+export interface ErroSefin {
+  codigo: string;
+  descricao: string;
+  complemento: string;
+}
+
+export interface EntradaEmissao {
+  chaveIdempotencia: string; // uuid gerado no navegador: o mesmo clique nunca emite duas notas
+  tomador: TomadorNota;
+  cTribNac: string;
+  cTribMun?: string;
+  discriminacao: string;
+  valor: number;
+  issRetido: boolean;
+  dCompet?: string; // AAAA-MM-DD (padrão: hoje)
+}

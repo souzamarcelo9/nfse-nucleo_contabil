@@ -1,0 +1,123 @@
+/**
+ * Provedor "nacional": NFS-e Padrão Nacional (Sefin Nacional).
+ *
+ * Comportamentos aprendidos em produção restrita e mantidos aqui:
+ *  - Inscrição Municipal: a Sefin recusa a IM quando o município não tem
+ *    cadastro complementar no CNC (E0120) e exige quando tem (E0116). Começa
+ *    como já funcionou para a empresa e refaz do outro jeito se vier um deles
+ *    (nada é emitido numa rejeição, então não há risco de duplicar a nota).
+ *  - Assinatura: a documentação não fixa SHA-1 ou SHA-256. Tenta o que já
+ *    funcionou (ou SHA-1) e, se vier E0714/E0715/E0716, tenta o outro.
+ *  - Idempotência: se a mesma DPS é reenviada (resposta perdida), consulta
+ *    antes na Sefin se ela já virou NFS-e.
+ */
+import { agoraSaoPaulo } from "../../util";
+import { LAYOUTS, LAYOUT_PADRAO } from "../../layouts";
+import { municipioPorIbge } from "../../municipios";
+import { montarIdDps } from "../../layouts/dps-1.01";
+import type { ProvedorNfse, ResultadoEmissao } from "../types";
+import { assinarDps, assinarPedidoEvento, type AlgoritmoAssinatura } from "./assinatura";
+import { baixarDanfse, consultarPorIdDps, enviarDps, enviarEvento, extrairDadosNfse } from "./sefin";
+import { resumirErros } from "./erros";
+
+const REDE = /certificate|SSL|TLS|handshake|ECONN|ENOTFOUND|ETIMEDOUT|socket|timeout/i;
+
+export const provedorNacional: ProvedorNfse = {
+  id: "nacional",
+
+  async emitir({ empresa, cred, entrada, ambiente, numero }): Promise<ResultadoEmissao> {
+    const mun = municipioPorIbge(empresa.codigoMunicipio);
+    const layout = LAYOUTS[mun.layout || LAYOUT_PADRAO];
+    const idDps = montarIdDps({ cLocEmi: empresa.codigoMunicipio, cnpj: empresa.cnpj, serie: numero.serie, nDPS: numero.nDPS });
+
+    // Reenvio da mesma DPS: confere antes se ela já virou NFS-e.
+    if (numero.reaproveitada) {
+      try {
+        const ja = await consultarPorIdDps({ ambiente, idDps, cred });
+        if (ja.encontrada && ja.nfseXml) {
+          return { ok: true, chaveAcesso: ja.chaveAcesso, idDps, nfseXml: ja.nfseXml, dpsXml: "", erros: [], resumo: "NFS-e recuperada na Sefin (DPS já processada).", alertas: [] };
+        }
+      } catch { /* a consulta prévia é só uma garantia extra: segue com o envio */ }
+    }
+
+    const { dhEmi, data } = agoraSaoPaulo();
+    const cTribMun = entrada.cTribMun || (mun.cTribMunObrigatorio ? mun.sugerirCTribMun(entrada.cTribNac) : "");
+    const montar = (incluirIM: boolean) => layout.montarDpsXml({
+      ambiente, dhEmi, dCompet: entrada.dCompet || data, empresa, nDPS: numero.nDPS, serie: numero.serie,
+      incluirIM, cTribNac: entrada.cTribNac, cTribMun, discriminacao: entrada.discriminacao,
+      valor: entrada.valor, issRetido: entrada.issRetido, tomador: entrada.tomador,
+    });
+
+    let incluirIM = empresa.nfseEnviaIM === true;
+    let dpsXml = montar(incluirIM);
+    const preferido: AlgoritmoAssinatura = empresa.nfseAssinatura === "sha256" ? "sha256" : "sha1";
+    const ordem: AlgoritmoAssinatura[] = [preferido, preferido === "sha1" ? "sha256" : "sha1"];
+
+    let resultado: Awaited<ReturnType<typeof enviarDps>> | null = null;
+    let assinada = dpsXml;
+    let usado: AlgoritmoAssinatura = preferido;
+    try {
+      for (let volta = 0; volta < 2; volta++) {
+        for (const alg of ordem) {
+          assinada = assinarDps(dpsXml, cred.keyPem, cred.certPem, alg);
+          resultado = await enviarDps({ ambiente, dpsAssinadaXml: assinada, cred });
+          usado = alg;
+          const erroAssinatura = !resultado.ok && resultado.erros.some((e) => /^E07(14|15|16)$/.test(e.codigo));
+          if (resultado.ok || !erroAssinatura) break;
+        }
+        const codigos = resultado && !resultado.ok ? resultado.erros.map((e) => e.codigo) : [];
+        if (codigos.includes("E0120") && incluirIM) { incluirIM = false; dpsXml = montar(false); continue; }
+        if (codigos.includes("E0116") && !incluirIM && empresa.inscricaoMunicipal) { incluirIM = true; dpsXml = montar(true); continue; }
+        break;
+      }
+    } catch (err) {
+      const msg = (err as Error).message || String(err);
+      return {
+        ok: false, dpsXml: assinada, erros: [], bruto: "",
+        resumo: REDE.test(msg)
+          ? `Não foi possível conectar à Sefin Nacional (${msg}). Tente novamente em instantes — o número da DPS é reaproveitado, então não há risco de nota duplicada.`
+          : `Falha ao enviar à Sefin Nacional: ${msg}`,
+        falhaDeRede: msg,
+      };
+    }
+
+    if (resultado!.ok) {
+      const r = resultado as Extract<typeof resultado, { ok: true }>;
+      return { ok: true, http: r.http, chaveAcesso: r.chaveAcesso, idDps: r.idDps || idDps, nfseXml: r.nfseXml, dpsXml: assinada, erros: [], resumo: "NFS-e emitida.", alertas: r.alertas, algoritmoUsado: usado, enviouIM: incluirIM };
+    }
+    const f = resultado as Extract<typeof resultado, { ok: false }>;
+    return { ok: false, http: f.http, dpsXml: assinada, erros: f.erros, bruto: f.bruto, resumo: resumirErros(f.erros, f.http), algoritmoUsado: usado, enviouIM: incluirIM };
+  },
+
+  async cancelar({ empresa, cred, ambiente, chaveAcesso, cMotivo, xMotivo }) {
+    const mun = municipioPorIbge(empresa.codigoMunicipio);
+    const layout = LAYOUTS[mun.layout || LAYOUT_PADRAO];
+    const { dhEmi } = agoraSaoPaulo();
+    const pedido = layout.montarPedidoCancelamentoXml({ ambiente, dhEvento: dhEmi, cnpjAutor: empresa.cnpj, chaveAcesso, cMotivo, xMotivo });
+    const preferido: AlgoritmoAssinatura = empresa.nfseAssinatura === "sha256" ? "sha256" : "sha1";
+    const ordem: AlgoritmoAssinatura[] = [preferido, preferido === "sha1" ? "sha256" : "sha1"];
+    let assinado = pedido;
+    try {
+      let r: Awaited<ReturnType<typeof enviarEvento>> | null = null;
+      for (const alg of ordem) {
+        assinado = assinarPedidoEvento(pedido, cred.keyPem, cred.certPem, alg);
+        r = await enviarEvento({ ambiente, chaveAcesso, pedidoAssinadoXml: assinado, cred });
+        const erroAssinatura = !r.ok && r.erros.some((e) => /^E07(14|15|16)$/.test(e.codigo));
+        if (r.ok || !erroAssinatura) break;
+      }
+      if (r!.ok) return { ok: true, http: r!.http, eventoXml: (r as { eventoXml: string }).eventoXml, pedidoXml: assinado, erros: [], resumo: "Cancelamento registrado." };
+      const f = r as Extract<typeof r, { ok: false }>;
+      return { ok: false, http: f.http, pedidoXml: assinado, erros: f.erros, bruto: f.bruto, resumo: resumirErros(f.erros, f.http) };
+    } catch (err) {
+      const msg = (err as Error).message || String(err);
+      return { ok: false, pedidoXml: assinado, erros: [], resumo: `Falha ao enviar o cancelamento: ${msg}`, falhaDeRede: msg };
+    }
+  },
+
+  async danfse({ ambiente, chaveAcesso, cred }) {
+    const r = await baixarDanfse({ ambiente, chave: chaveAcesso, cred });
+    return r.ok ? { ok: true, pdf: r.pdf } : { ok: false, http: r.http, mensagem: r.mensagem };
+  },
+};
+
+export { extrairDadosNfse };

@@ -1,0 +1,66 @@
+"use client";
+import { useMemo, useState } from "react";
+import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc } from "firebase/firestore";
+import { Plus, Search, Trash2 } from "lucide-react";
+import { useApp } from "@/context/AuthContext";
+import { useColecao } from "@/lib/useColecao";
+import { api } from "@/lib/api";
+import { db } from "@/lib/firebase/client";
+import { Alerta, Campo, Carregando, Modal, Titulo, Vazio } from "@/components/ui";
+import { mascaraCpfCnpj } from "@/lib/formatos";
+import { validarCpfCnpj } from "@/lib/nfse/util";
+
+type Cliente = { id: string; nome: string; cpfCnpj: string; email?: string; telefone?: string; observacoes?: string };
+const vazio = { nome: "", cpfCnpj: "", email: "", telefone: "", observacoes: "" };
+
+export default function Clientes() {
+  const { escritorioId, podeEmitir, ehAdmin, user } = useApp();
+  const { dados, carregando } = useColecao<Cliente>(escritorioId ? `escritorios/${escritorioId}/clientes` : null);
+  const [q, setQ] = useState(""); const [edit, setEdit] = useState<(typeof vazio & { id?: string }) | null>(null); const [erro, setErro] = useState(""); const [busy, setBusy] = useState(false);
+  const lista = useMemo(() => dados.filter((c) => { const s = q.trim().toLowerCase(); return !s || c.nome?.toLowerCase().includes(s) || (c.cpfCnpj || "").includes(s.replace(/\D/g, "") || "§"); }).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "pt-BR")), [dados, q]);
+
+  async function buscarCnpj() {
+    const d = edit!.cpfCnpj.replace(/\D/g, ""); if (d.length !== 14) return;
+    try { const r = await api(`/api/consulta/cnpj?cnpj=${d}`); setEdit((x) => ({ ...x!, nome: r.razaoSocial || x!.nome, email: x!.email || r.email || "", telefone: x!.telefone || r.telefone || "" })); } catch (e: any) { setErro(e.message); }
+  }
+  async function salvar(e: React.FormEvent) {
+    e.preventDefault(); setErro("");
+    const d = edit!.cpfCnpj.replace(/\D/g, "");
+    if (d && !validarCpfCnpj(d)) return setErro("CPF/CNPJ inválido.");
+    setBusy(true);
+    try {
+      const base = { nome: edit!.nome.trim(), cpfCnpj: d, email: edit!.email.trim(), telefone: edit!.telefone.replace(/\D/g, ""), observacoes: edit!.observacoes.trim(), atualizadoEm: serverTimestamp() };
+      if (edit!.id) await updateDoc(doc(db(), `escritorios/${escritorioId}/clientes/${edit!.id}`), base);
+      else await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { ...base, empresaIds: [], criadoEm: serverTimestamp(), criadoPor: user?.uid });
+      setEdit(null);
+    } catch (err: any) { setErro(err.message?.includes("permission") ? "Sem permissão ou dados inválidos." : err.message); } finally { setBusy(false); }
+  }
+  async function excluir(c: Cliente) { if (confirm(`Excluir ${c.nome}? As notas já emitidas não são afetadas.`)) await deleteDoc(doc(db(), `escritorios/${escritorioId}/clientes/${c.id}`)); }
+
+  return (
+    <>
+      <Titulo titulo="Clientes" sub="Tomadores de serviço do escritório. Aparecem no autopreenchimento da emissão." acao={podeEmitir && <button className="btn-primary" onClick={() => { setErro(""); setEdit({ ...vazio }); }}><Plus size={16} /> Novo cliente</button>} />
+      <div className="relative mb-4 max-w-md"><Search size={15} className="absolute left-3 top-2.5 text-ink-300" /><input className="input !pl-9" placeholder="Buscar por nome ou CPF/CNPJ" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <div className="card overflow-x-auto">
+        {carregando ? <Carregando /> : lista.length === 0 ? <Vazio titulo="Nenhum cliente" texto="Clientes são salvos automaticamente ao emitir, ou cadastre aqui." /> : (
+          <table className="w-full"><thead><tr><th className="th">Nome</th><th className="th">CPF/CNPJ</th><th className="th">E-mail</th><th className="th" /></tr></thead>
+            <tbody>{lista.map((c) => (
+              <tr key={c.id} className="hover:bg-ink-50">
+                <td className="td"><button className="font-semibold text-brand-800 hover:underline text-left" disabled={!podeEmitir} onClick={() => { setErro(""); setEdit({ nome: c.nome, cpfCnpj: c.cpfCnpj || "", email: c.email || "", telefone: c.telefone || "", observacoes: c.observacoes || "", id: c.id }); }}>{c.nome}</button></td>
+                <td className="td tabular-nums">{mascaraCpfCnpj(c.cpfCnpj || "")}</td><td className="td">{c.email}</td>
+                <td className="td text-right">{ehAdmin && <button aria-label="Excluir" className="p-1 text-rose-600" onClick={() => excluir(c)}><Trash2 size={15} /></button>}</td>
+              </tr>))}</tbody></table>)}
+      </div>
+      <Modal aberto={!!edit} onFechar={() => setEdit(null)} titulo={edit?.id ? "Editar cliente" : "Novo cliente"}>
+        {edit && <form onSubmit={salvar} className="space-y-4">
+          <Campo rotulo="CPF / CNPJ"><input className="input" inputMode="numeric" value={mascaraCpfCnpj(edit.cpfCnpj)} onBlur={buscarCnpj} onChange={(e) => setEdit({ ...edit, cpfCnpj: e.target.value })} /></Campo>
+          <Campo rotulo="Nome / razão social"><input className="input" required minLength={2} value={edit.nome} onChange={(e) => setEdit({ ...edit, nome: e.target.value })} /></Campo>
+          <div className="grid grid-cols-2 gap-3"><Campo rotulo="E-mail"><input className="input" type="email" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></Campo><Campo rotulo="Telefone"><input className="input" value={edit.telefone} onChange={(e) => setEdit({ ...edit, telefone: e.target.value })} /></Campo></div>
+          <Campo rotulo="Observações"><textarea className="input" rows={2} value={edit.observacoes} onChange={(e) => setEdit({ ...edit, observacoes: e.target.value })} /></Campo>
+          {erro && <Alerta tom="erro">{erro}</Alerta>}
+          <div className="flex justify-end gap-2"><button type="button" className="btn-ghost" onClick={() => setEdit(null)}>Cancelar</button><button className="btn-primary" disabled={busy}>Salvar</button></div>
+        </form>}
+      </Modal>
+    </>
+  );
+}

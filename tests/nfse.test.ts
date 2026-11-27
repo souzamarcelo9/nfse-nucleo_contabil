@@ -1,0 +1,110 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { SignedXml } from "xml-crypto";
+import { certificadoDeTeste, EMPRESA } from "./helpers";
+import { montarDpsXml, montarIdDps, montarPedidoCancelamentoXml } from "../src/lib/nfse/layouts/dps-1.01";
+import { assinarDps, assinarPedidoEvento } from "../src/lib/nfse/providers/nacional/assinatura";
+import { compactarXml, descompactarXml } from "../src/lib/nfse/providers/nacional/sefin";
+import { normalizarErros, resumirErros } from "../src/lib/nfse/providers/nacional/erros";
+import { SERVICOS, buscarServicos, restricaoServico, servicoPorCodigo } from "../src/lib/nfse/servicos";
+import { validarCnpj, validarCpf, agoraSaoPaulo } from "../src/lib/nfse/util";
+
+const params = {
+  ambiente: "homologacao" as const, dhEmi: "2026-11-18T03:04:30-03:00", dCompet: "2026-11-18", empresa: EMPRESA,
+  nDPS: 3, incluirIM: false, cTribNac: "171901", cTribMun: "001", discriminacao: "Teste Novo Emissor", valor: 15, issRetido: false,
+  tomador: { cpfCnpj: "21407072811", nome: "Mario Acca" },
+};
+
+test("Id da DPS tem 45 posições e bate com o aceito pela Sefin", () => {
+  const id = montarIdDps({ cLocEmi: "3550308", cnpj: "65450627000190", serie: "1", nDPS: 3 });
+  assert.equal(id, "DPS355030826545062700019000001000000000000003");
+  assert.equal(id.length, 45);
+});
+
+test("DPS é idêntica (campo a campo) à DPS aceita em produção restrita", () => {
+  // XML aceito pela Sefin Nacional em 18/11/2026 (nota nº 1 da Núcleo), sem a assinatura e com o verAplic antigo.
+  const aceito = '<DPS xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.01"><infDPS Id="DPS355030826545062700019000001000000000000003"><tpAmb>2</tpAmb><dhEmi>2026-11-18T03:04:30-03:00</dhEmi><verAplic>DoctorJADS-1.0</verAplic><serie>1</serie><nDPS>3</nDPS><dCompet>2026-11-18</dCompet><tpEmit>1</tpEmit><finNFSe>0</finNFSe><cLocEmi>3550308</cLocEmi><prest><CNPJ>65450627000190</CNPJ><regTrib><opSimpNac>3</opSimpNac><regApTribSN>1</regApTribSN><regEspTrib>0</regEspTrib></regTrib></prest><toma><CPF>21407072811</CPF><xNome>Mario Acca</xNome></toma><serv><locPrest><cLocPrestacao>3550308</cLocPrestacao></locPrest><cServ><cTribNac>171901</cTribNac><cTribMun>001</cTribMun><xDescServ>Teste Novo Emissor</xDescServ></cServ></serv><valores><vServPrest><vServ>15.00</vServ></vServPrest><trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>1</tpRetISSQN></tribMun><totTrib><pTotTribSN>6.00</pTotTribSN></totTrib></trib></valores></infDPS></DPS>';
+  const gerado = montarDpsXml(params).replace("NucleoNFSe-1.0", "DoctorJADS-1.0");
+  assert.equal(gerado, aceito);
+});
+
+test("IM só vai quando pedido; cTribMun 000 nunca vai; tomador é opcional", () => {
+  assert.ok(!montarDpsXml(params).includes("<IM>"));
+  assert.ok(montarDpsXml({ ...params, incluirIM: true }).includes("<IM>12345678</IM>"));
+  assert.ok(!montarDpsXml({ ...params, cTribMun: "000" }).includes("cTribMun"));
+  assert.ok(!montarDpsXml({ ...params, tomador: {} }).includes("<toma>"));
+});
+
+test("validações da DPS", () => {
+  assert.throws(() => montarDpsXml({ ...params, cTribNac: "1719" }), /6 dígitos/);
+  assert.throws(() => montarDpsXml({ ...params, cTribMun: "01" }), /3 dígitos/);
+  assert.throws(() => montarDpsXml({ ...params, valor: 0 }), /Valor/);
+  assert.throws(() => montarDpsXml({ ...params, discriminacao: "  " }), /discriminação/);
+  assert.throws(() => montarDpsXml({ ...params, empresa: { ...EMPRESA, cnpj: "123" } }), /CNPJ/);
+});
+
+test("DPS com caracteres especiais escapa XML e remove quebras de linha", () => {
+  const x = montarDpsXml({ ...params, discriminacao: "Consulta <A&B>\n\t\"x\"" });
+  assert.ok(x.includes("Consulta &lt;A&amp;B&gt; &quot;x&quot;"));
+  assert.ok(!/[\n\t]/.test(x));
+});
+
+for (const alg of ["sha1", "sha256"] as const) {
+  test(`assinatura ${alg} da DPS é válida e fica fora do infDPS`, () => {
+    const { keyPem, certPem } = certificadoDeTeste();
+    const assinada = assinarDps(montarDpsXml(params), keyPem, certPem, alg);
+    assert.ok(assinada.trim().endsWith("</Signature></DPS>"));
+    assert.ok(assinada.indexOf("</infDPS>") < assinada.indexOf("<Signature"));
+    const v = new SignedXml({ publicCert: certPem });
+    v.loadSignature(assinada.match(/<Signature[\s\S]*<\/Signature>/)![0]);
+    assert.equal(v.checkSignature(assinada), true);
+  });
+}
+
+test("cancelamento: Id de 59 posições, assinatura válida, validações", () => {
+  const chave = "35503082265450627000190000000000000126114648728137";
+  const xml = montarPedidoCancelamentoXml({ ambiente: "homologacao", dhEvento: "2026-11-18T15:50:00-03:00", cnpjAutor: "65450627000190", chaveAcesso: chave, cMotivo: 1, xMotivo: "Erro na emissão da nota fiscal" });
+  assert.equal(xml.match(/infPedReg Id="([^"]+)"/)![1].length, 59);
+  const { keyPem, certPem } = certificadoDeTeste();
+  const assinado = assinarPedidoEvento(xml, keyPem, certPem, "sha1");
+  const v = new SignedXml({ publicCert: certPem });
+  v.loadSignature(assinado.match(/<Signature[\s\S]*<\/Signature>/)![0]);
+  assert.equal(v.checkSignature(assinado), true);
+  assert.throws(() => montarPedidoCancelamentoXml({ ambiente: "homologacao", dhEvento: "x", cnpjAutor: "65450627000190", chaveAcesso: chave, cMotivo: 1, xMotivo: "curto" }), /15 caracteres/);
+  assert.throws(() => montarPedidoCancelamentoXml({ ambiente: "homologacao", dhEvento: "x", cnpjAutor: "65450627000190", chaveAcesso: "123", cMotivo: 1, xMotivo: "motivo suficientemente longo" }), /50 dígitos/);
+});
+
+test("compactação UTF-8 com declaração (evita E1229) e ida e volta", () => {
+  const b64 = compactarXml("<a>ação</a>");
+  const txt = descompactarXml(b64);
+  assert.ok(txt.startsWith('<?xml version="1.0" encoding="UTF-8"?>'));
+  assert.ok(txt.includes("ação"));
+});
+
+test("erros da Sefin: chaves em PascalCase e formatos variados", () => {
+  const e = normalizarErros([{ Codigo: "E0312", Descricao: "não administrado", Complemento: "x" }]);
+  assert.deepEqual(e[0], { codigo: "E0312", descricao: "não administrado", complemento: "x" });
+  assert.match(resumirErros([{ Codigo: "E1229", Descricao: "UTF-8" }], 400), /E1229 — UTF-8/);
+  assert.match(resumirErros([], 500), /HTTP 500/);
+});
+
+test("catálogo nacional: 337 códigos, 6 dígitos, busca por código e texto", () => {
+  assert.equal(SERVICOS.length, 337);
+  assert.ok(SERVICOS.every((s) => /^\d{6}$/.test(s.c)));
+  assert.equal(new Set(SERVICOS.map((s) => s.c)).size, 337);
+  assert.equal(servicoPorCodigo("171901")?.d.startsWith("Contabilidade"), true);
+  assert.equal(buscarServicos("17.19")[0].c, "171901");
+  assert.equal(buscarServicos("psicologia")[0].c, "041601");
+  assert.ok(buscarServicos("medicina").some((s) => s.c === "040101"));
+  assert.equal(restricaoServico(servicoPorCodigo("171901")!), null);
+  assert.ok(SERVICOS.filter((s) => restricaoServico(s)).length >= 32);
+});
+
+test("CPF/CNPJ e horário de São Paulo", () => {
+  assert.equal(validarCnpj("65.450.627/0001-90"), true);
+  assert.equal(validarCnpj("11.111.111/1111-11"), false);
+  assert.equal(validarCpf("214.070.728-11"), true);
+  const { dhEmi, data } = agoraSaoPaulo(new Date("2026-11-18T06:05:00Z"), 60);
+  assert.equal(dhEmi, "2026-11-18T03:04:00-03:00");
+  assert.equal(data, "2026-11-18");
+});

@@ -1,0 +1,62 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function autenticado() { return request.auth != null; }
+
+    function membroDoc(eid) {
+      return get(/databases/$(database)/documents/escritorios/$(eid)/membros/$(request.auth.uid));
+    }
+    function souMembro(eid) {
+      return autenticado() &&
+        exists(/databases/$(database)/documents/escritorios/$(eid)/membros/$(request.auth.uid)) &&
+        membroDoc(eid).data.ativo == true;
+    }
+    function souAdmin(eid) { return souMembro(eid) && membroDoc(eid).data.papel == "admin"; }
+    function podeEscrever(eid) {
+      return souMembro(eid) && (membroDoc(eid).data.papel == "admin" || membroDoc(eid).data.papel == "operador");
+    }
+
+    // Perfil do usuário: o servidor cria; o cliente só troca o escritório atual.
+    match /usuarios/{uid} {
+      allow read: if autenticado() && request.auth.uid == uid;
+      allow update: if autenticado() && request.auth.uid == uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["escritorioAtual"]);
+      allow create, delete: if false;
+    }
+
+    match /escritorios/{eid} {
+      allow read: if souMembro(eid);
+      allow write: if false; // criação/edição só pelo servidor (Admin SDK)
+
+      match /membros/{uid} {
+        allow read: if souMembro(eid);
+        allow write: if false;
+      }
+
+      // Empresas emissoras: leitura para membros; escrita só pelas rotas do servidor,
+      // que validam CNPJ, ambiente e guardam o certificado fora do banco.
+      match /empresas/{emid} {
+        allow read: if souMembro(eid);
+        allow write: if false;
+        match /contadores/{c} { allow read, write: if false; }
+      }
+
+      // Clientes (tomadores): CRM do escritório.
+      match /clientes/{cid} {
+        allow read: if souMembro(eid);
+        allow create, update: if podeEscrever(eid) &&
+          request.resource.data.keys().hasOnly(["nome", "cpfCnpj", "email", "telefone", "endereco", "observacoes", "empresaIds", "criadoEm", "atualizadoEm", "criadoPor"]) &&
+          request.resource.data.nome is string && request.resource.data.nome.size() > 1 && request.resource.data.nome.size() <= 150 &&
+          request.resource.data.cpfCnpj is string && request.resource.data.cpfCnpj.size() in [0, 11, 14];
+        allow delete: if souAdmin(eid);
+      }
+
+      // Notas: imutáveis para o cliente. Emissão/cancelamento passam pelo servidor.
+      match /notas/{nid} {
+        allow read: if souMembro(eid);
+        allow write: if false;
+      }
+    }
+  }
+}

@@ -1,0 +1,103 @@
+/**
+ * Montagem da DPS no leiaute 1.01 da NFS-e Padrão Nacional.
+ *
+ * Observação importante: o esquema em produção na Sefin Nacional
+ * (SefinNacional_1.6.0) é mais novo que o XSD v1.01 de 09/02/2026 — exige
+ * <finNFSe> logo depois de <tpEmit> (descoberto pelo erro E1235).
+ *
+ * Para um novo leiaute, crie `dps-X.YY.ts` com a mesma assinatura e registre
+ * em `layouts/index.ts`; a empresa/município escolhe a versão.
+ */
+import { apenasDigitos, dec2, esc, textoLivre } from "../util";
+import { blocosDoRegime } from "../regimes";
+import type { Ambiente, Empresa, TomadorNota } from "../types";
+
+export const NS_NFSE = "http://www.sped.fazenda.gov.br/nfse";
+export const VERSAO_LEIAUTE = "1.01";
+export const SERIE_PADRAO = "00001"; // faixa 00001–49999 = aplicativo próprio (Anexo I)
+export const VER_APLIC = "NucleoNFSe-1.0";
+
+/** Identificador de 45 posições: DPS + cLocEmi(7) + tipoInsc(1: 1=CPF, 2=CNPJ)
+ * + inscrição(14) + série(5) + nDPS(15). */
+export function montarIdDps(p: { cLocEmi: string; cnpj: string; serie: string | number; nDPS: number }): string {
+  const doc = apenasDigitos(p.cnpj);
+  const tipo = doc.length === 11 ? "1" : "2";
+  return `DPS${apenasDigitos(p.cLocEmi).padStart(7, "0")}${tipo}${doc.padStart(14, "0")}${String(p.serie).padStart(5, "0")}${String(p.nDPS).padStart(15, "0")}`;
+}
+
+export interface ParametrosDps {
+  ambiente: Ambiente;
+  dhEmi: string;
+  dCompet: string;
+  empresa: Empresa;
+  nDPS: number;
+  serie?: string;
+  incluirIM: boolean;
+  cTribNac: string;
+  cTribMun?: string;
+  cLocPrestacao?: string;
+  discriminacao: string;
+  valor: number;
+  issRetido: boolean;
+  tomador: Partial<TomadorNota>;
+}
+
+export function montarDpsXml(p: ParametrosDps): string {
+  const e = p.empresa;
+  const cnpj = apenasDigitos(e.cnpj);
+  if (cnpj.length !== 14) throw new Error("CNPJ do prestador inválido.");
+  const cLocEmi = apenasDigitos(e.codigoMunicipio);
+  if (cLocEmi.length !== 7) throw new Error("Código IBGE do município emissor inválido.");
+  const cTribNac = apenasDigitos(p.cTribNac);
+  if (cTribNac.length !== 6) throw new Error("Código de tributação nacional deve ter 6 dígitos (ex.: 040101).");
+  // "000" é só o sufixo "sem desdobro" da API de parâmetros; não é um código real.
+  const mun = apenasDigitos(p.cTribMun);
+  const cTribMun = mun === "000" ? "" : mun;
+  if (cTribMun && cTribMun.length !== 3) throw new Error("O código complementar municipal deve ter 3 dígitos (ex.: 001).");
+  const valor = Number(p.valor);
+  if (!(valor > 0)) throw new Error("Valor do serviço inválido.");
+  if (!Number.isInteger(p.nDPS) || p.nDPS < 1) throw new Error("Número da DPS inválido.");
+  const serie = String(Number(p.serie ?? SERIE_PADRAO)); // XSD: ^0{0,4}\d{1,5}$ — sem zeros à esquerda no elemento
+  const id = montarIdDps({ cLocEmi, cnpj, serie, nDPS: p.nDPS });
+
+  const descricao = textoLivre(p.discriminacao, 1000);
+  if (!descricao) throw new Error("A discriminação do serviço é obrigatória.");
+  const { regTrib, trib } = blocosDoRegime(e, p.issRetido);
+
+  const tDoc = apenasDigitos(p.tomador.cpfCnpj);
+  const tNome = textoLivre(p.tomador.nome, 150);
+  const tFone = apenasDigitos(p.tomador.fone);
+  const tEmail = String(p.tomador.email || "").trim();
+  const temTomador = (tDoc.length === 11 || tDoc.length === 14) && tNome;
+  const tag = tDoc.length === 14 ? "CNPJ" : "CPF";
+  const toma = temTomador
+    ? `<toma><${tag}>${tDoc}</${tag}><xNome>${esc(tNome)}</xNome>${tFone.length >= 6 && tFone.length <= 20 ? `<fone>${tFone}</fone>` : ""}${tEmail && tEmail.length <= 80 ? `<email>${esc(tEmail)}</email>` : ""}</toma>`
+    : "";
+
+  const im = apenasDigitos(e.inscricaoMunicipal);
+  return `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infDPS Id="${id}"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${p.dhEmi}</dhEmi><verAplic>${VER_APLIC}</verAplic><serie>${serie}</serie><nDPS>${p.nDPS}</nDPS><dCompet>${p.dCompet}</dCompet><tpEmit>1</tpEmit><finNFSe>0</finNFSe><cLocEmi>${cLocEmi}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ>${p.incluirIM && im && im.length <= 15 ? `<IM>${im}</IM>` : ""}${regTrib}</prest>${toma}<serv><locPrest><cLocPrestacao>${apenasDigitos(p.cLocPrestacao || cLocEmi)}</cLocPrestacao></locPrest><cServ><cTribNac>${cTribNac}</cTribNac>${cTribMun ? `<cTribMun>${cTribMun}</cTribMun>` : ""}<xDescServ>${esc(descricao)}</xDescServ></cServ></serv><valores><vServPrest><vServ>${dec2(valor)}</vServ></vServPrest>${trib}</valores></infDPS></DPS>`;
+}
+
+/**
+ * Pedido de registro do evento de cancelamento (e101101).
+ * Id = "PRE" + chave de acesso (50) + código do evento (101101) = 59 posições.
+ * Assinatura obrigatória (Anexo II). cMotivo: 1 erro na emissão, 2 serviço
+ * não prestado, 9 outros. xMotivo: 15 a 255 caracteres.
+ */
+export function montarPedidoCancelamentoXml(p: {
+  ambiente: Ambiente;
+  dhEvento: string;
+  cnpjAutor: string;
+  chaveAcesso: string;
+  cMotivo: string | number;
+  xMotivo: string;
+}): string {
+  const chave = apenasDigitos(p.chaveAcesso);
+  if (chave.length !== 50) throw new Error("Chave de acesso da NFS-e inválida (precisa ter 50 dígitos).");
+  const cnpj = apenasDigitos(p.cnpjAutor);
+  if (cnpj.length !== 14) throw new Error("CNPJ do autor inválido.");
+  if (!["1", "2", "9"].includes(String(p.cMotivo))) throw new Error("Justificativa de cancelamento inválida.");
+  const motivo = textoLivre(p.xMotivo, 255);
+  if (motivo.length < 15) throw new Error("Descreva o motivo do cancelamento com pelo menos 15 caracteres.");
+  return `<pedRegEvento xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infPedReg Id="PRE${chave}101101"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><verAplic>${VER_APLIC}</verAplic><dhEvento>${p.dhEvento}</dhEvento><CNPJAutor>${cnpj}</CNPJAutor><chNFSe>${chave}</chNFSe><e101101><xDesc>Cancelamento de NFS-e</xDesc><cMotivo>${p.cMotivo}</cMotivo><xMotivo>${esc(motivo)}</xMotivo></e101101></infPedReg></pedRegEvento>`;
+}
