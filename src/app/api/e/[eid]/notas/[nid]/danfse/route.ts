@@ -16,7 +16,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ eid: str
     const nota = snap.data()!;
     if (!nota.xmlNfse) throw new ApiError(400, "Esta nota não tem XML de NFS-e autorizado.");
     let pdf: Buffer;
-    try { pdf = await gerarDanfsePdf(String(nota.xmlNfse)); }
+    try { pdf = await gerarDanfsePdf(String(nota.xmlNfse), { cancelada: nota.status === "cancelada" }); }
     catch (e) { throw new ApiError(500, `Não foi possível gerar o PDF: ${(e as Error).message}`); }
     return new Response(new Uint8Array(pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="DANFSe-${nota.numeroNfse || nota.chaveAcesso}.pdf"`, "Cache-Control": "private, no-store" } });
   });
