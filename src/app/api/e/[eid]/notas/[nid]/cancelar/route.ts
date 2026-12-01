@@ -4,6 +4,7 @@ import { cancelarNota } from "@/server/emissao";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
+
 export async function POST(req: Request, { params }: { params: Promise<{ eid: string; nid: string }> }) {
   return responder(async () => {
     const { eid, nid } = await params;
