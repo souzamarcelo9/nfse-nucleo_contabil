@@ -8,7 +8,7 @@ import { useColecao } from "@/lib/useColecao";
 import { api } from "@/lib/api";
 import { db } from "@/lib/firebase/client";
 import ServicoPicker from "@/components/ServicoPicker";
-import { Alerta, Campo, Titulo } from "@/components/ui";
+import { Alerta, Campo, Modal, Titulo } from "@/components/ui";
 import { hojeSaoPaulo, mascaraCpfCnpj } from "@/lib/formatos";
 import { formatarMoeda, validarCpfCnpj } from "@/lib/nfse/util";
 import { formatarCodigoServico, servicoPorCodigo, type ServicoNacional } from "@/lib/nfse/servicos";
@@ -33,6 +33,7 @@ export default function Emitir() {
   const [resultado, setResultado] = useState<any>(null);
   const [conf, setConf] = useState<{ tom: "ok" | "aviso" | "erro"; t: string } | null>(null);
   const [busca, setBusca] = useState("");
+  const [confirmar, setConfirmar] = useState(false);
 
   // Valores iniciais a partir da empresa (serviço padrão) — uma única vez.
   const iniciou = useRef(false);
@@ -77,7 +78,7 @@ export default function Emitir() {
   }
 
   async function emitir() {
-    setBusy(true); setErro(""); setResultado(null);
+    setConfirmar(false); setBusy(true); setErro(""); setResultado(null);
     try {
       const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone }, cTribNac: serv!.c, cTribMun: mun, discriminacao: disc, valor: valorNum, issRetido, dCompet } });
       setResultado(r);
@@ -156,9 +157,19 @@ export default function Emitir() {
         )}
         <div className="flex justify-between pt-2">
           <button className="btn-ghost" disabled={passo === 0 || busy} onClick={() => { setErro(""); setPasso((p) => p - 1); }}>Voltar</button>
-          {passo < 3 ? <button className="btn-primary" onClick={avancar}>Continuar</button> : <button className="btn-primary" disabled={busy} onClick={emitir}>{busy ? "Emitindo…" : "Emitir NFS-e"}</button>}
+          {passo < 3 ? <button className="btn-primary" onClick={avancar}>Continuar</button> : <button className="btn-primary" disabled={busy} onClick={() => setConfirmar(true)}>{busy ? "Emitindo…" : "Emitir NFS-e"}</button>}
         </div>
       </div>
+
+      <Modal aberto={confirmar} onFechar={() => setConfirmar(false)} titulo="Confirmar emissão">
+        <div className="space-y-4">
+          <p className="text-sm">Confirma a emissão da NFS-e de <b>{formatarMoeda(valorNum)}</b> para <b>{t.nome || "tomador não identificado"}</b>{doc ? ` (${mascaraCpfCnpj(doc)})` : ""}, em nome de <b>{empresa.razaoSocial}</b>?</p>
+          {AMBIENTES[empresa.ambiente].fiscal
+            ? <Alerta tom="aviso">Ambiente de <b>PRODUÇÃO</b>: a nota terá validade fiscal e só poderá ser desfeita por cancelamento.</Alerta>
+            : <Alerta tom="info">Produção restrita: nota de teste, sem validade fiscal.</Alerta>}
+          <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={() => setConfirmar(false)}>Voltar</button><button className="btn-primary" autoFocus onClick={emitir}>Sim, emitir</button></div>
+        </div>
+      </Modal>
     </div>
   );
 }
