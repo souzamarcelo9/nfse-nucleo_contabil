@@ -2,14 +2,14 @@
 import Link from "next/link";
 import { where } from "firebase/firestore";
 import { useApp } from "@/context/AuthContext";
-import { useColecao, orderBy, limit } from "@/lib/useColecao";
+import { useColecaoQ, orderBy, limit } from "@/lib/useColecao";
 import { Alerta, Carregando, SeloStatus, Titulo } from "@/components/ui";
 import { formatarData } from "@/lib/formatos";
 import { formatarMoeda } from "@/lib/nfse/util";
 
 export default function Inicio() {
   const { escritorioId, empresa, empresas, escritorioNome, ehAdmin } = useApp();
-  const { dados, carregando } = useColecao<any>(escritorioId ? `escritorios/${escritorioId}/notas` : null, ...(empresa ? [where("empresaId", "==", empresa.id)] : []), orderBy("criadoEm", "desc"), limit(100));
+  const { dados, carregando } = useColecaoQ<any>(escritorioId ? `escritorios/${escritorioId}/notas` : null, [empresa?.id], () => [...(empresa ? [where("empresaId", "==", empresa.id)] : []), orderBy("criadoEm", "desc"), limit(100)]);
   const mes = new Date(Date.now() - 3 * 3600e3).toISOString().slice(0, 7);
   const doMes = dados.filter((n) => n.status === "autorizada" && new Date((n.criadoEm?.toDate?.() || new Date()).getTime() - 3 * 3600e3).toISOString().slice(0, 7) === mes);
   const venc = empresas.filter((e) => e.certificado?.validoAte && new Date(e.certificado.validoAte).getTime() - Date.now() < 30 * 864e5);

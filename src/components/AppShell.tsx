@@ -12,8 +12,8 @@ const NAV = [
   { href: "/notas", rotulo: "Notas emitidas", Icone: FileText },
   { href: "/clientes", rotulo: "Clientes", Icone: Users },
   { href: "/empresas", rotulo: "Empresas", Icone: Building2 },
-  { href: "/importar", rotulo: "Importar XML", Icone: FileInput, breve: true },
-  { href: "/relatorios", rotulo: "Relatórios", Icone: BarChart3, breve: true },
+  { href: "/importar", rotulo: "Importar XML", Icone: FileInput },
+  { href: "/relatorios", rotulo: "Relatórios", Icone: BarChart3 },
 ];
 
 export default function AppShell({ children }: { children: ReactNode }) {
@@ -24,12 +24,11 @@ export default function AppShell({ children }: { children: ReactNode }) {
 
   const menu = (
     <nav className="flex-1 px-3 space-y-0.5">
-      {NAV.map(({ href, rotulo, Icone, breve }) => {
+      {NAV.map(({ href, rotulo, Icone }) => {
         const ativo = p === href || p.startsWith(href + "/");
         return (
           <Link key={href} href={href} onClick={() => setAberto(false)} className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm font-medium ${ativo ? "bg-white/15 text-white" : "text-brand-100 hover:bg-white/10"}`}>
             <Icone size={17} /> <span className="flex-1">{rotulo}</span>
-            {breve && <span className="text-[10px] uppercase tracking-wide bg-white/15 rounded px-1.5 py-0.5">em breve</span>}
           </Link>
         );
       })}

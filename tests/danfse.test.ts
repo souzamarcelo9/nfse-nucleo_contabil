@@ -18,3 +18,24 @@ test("gera um PDF válido", async () => {
   await import("node:fs").then((fs) => fs.writeFileSync("/tmp/danfse-teste.pdf", pdf));
 });
 test("recusa XML sem chave", async () => { await assert.rejects(() => gerarDanfsePdf("<NFSe/>")); });
+
+import fs from "node:fs";
+import { lerNfse } from "../src/lib/nfse/xml/ler-nfse";
+const real = fs.readFileSync(new URL("./fixtures/nfse-simples-real.xml", import.meta.url), "utf8");
+
+test("XML real da Sefin (Simples): gera PDF e lê os campos", async () => {
+  const pdf = await gerarDanfsePdf(real);
+  assert.equal(pdf.subarray(0, 4).toString("latin1"), "%PDF");
+  const r = lerNfse(real);
+  assert.equal(r.chave, "35503082265450627000190000000000000226129263243933"); assert.equal(r.numero, "2");
+  assert.equal(r.prestador.cnpj, "65450627000190"); assert.equal(r.tomador.doc, "09954396721");
+  assert.equal(r.servico.cTribNac, "171901"); assert.equal(r.valorServico, 10); assert.equal(r.valorLiquido, 10);
+  assert.equal(r.ambiente, "homologacao"); assert.equal(r.ibscbs, null); assert.equal(r.pTotTribSN, 6);
+});
+test("lê o grupo IBSCBS quando a NFS-e o traz", () => {
+  const comIbs = real.replace("<valores><vLiq>10.00</vLiq></valores>", "<valores><vBC>10.00</vBC><pAliqAplic>2.00</pAliqAplic><vISSQN>0.20</vISSQN><vLiq>10.00</vLiq><IBSCBS><vBC>10.00</vBC><gIBSUF><pIBSUF>0.10</pIBSUF><vIBSUF>0.01</vIBSUF></gIBSUF><gIBSMun><pIBSMun>0.00</pIBSMun><vIBSMun>0.00</vIBSMun></gIBSMun><gCBS><pCBS>0.90</pCBS><vCBS>0.09</vCBS></gCBS></IBSCBS></valores>");
+  const r = lerNfse(comIbs);
+  assert.equal(r.iss.valor, 0.2); assert.equal(r.iss.aliquota, 2);
+  assert.ok(r.ibscbs); assert.equal(r.ibscbs!.vCBS, 0.09); assert.equal(r.ibscbs!.vIBS, 0.01); assert.equal(r.ibscbs!.pCBS, 0.9);
+});
+test("recusa arquivo que não é NFS-e", () => { assert.throws(() => lerNfse("<a/>")); });

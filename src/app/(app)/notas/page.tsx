@@ -5,7 +5,7 @@ import { Download } from "lucide-react";
 import { where } from "firebase/firestore";
 import JSZip from "jszip";
 import { useApp } from "@/context/AuthContext";
-import { useColecao, orderBy, limit } from "@/lib/useColecao";
+import { useColecaoQ, orderBy, limit } from "@/lib/useColecao";
 import { api, salvarBlob } from "@/lib/api";
 import { Alerta, Carregando, SeloStatus, Titulo, Vazio } from "@/components/ui";
 import { formatarData } from "@/lib/formatos";
@@ -17,8 +17,7 @@ export default function Notas() {
   const [status, setStatus] = useState(""); const [q, setQ] = useState("");
   const [de, setDe] = useState(""); const [ate, setAte] = useState("");
   const [zipando, setZipando] = useState(false); const [msg, setMsg] = useState("");
-  const restr = todas || !empresa ? [] : [where("empresaId", "==", empresa.id)];
-  const { dados, carregando, erro } = useColecao<any>(escritorioId ? `escritorios/${escritorioId}/notas` : null, ...restr, orderBy("criadoEm", "desc"), limit(300));
+  const { dados, carregando, erro } = useColecaoQ<any>(escritorioId ? `escritorios/${escritorioId}/notas` : null, [todas, empresa?.id], () => [...(todas || !empresa ? [] : [where("empresaId", "==", empresa.id)]), orderBy("criadoEm", "desc"), limit(300)]);
 
   const lista = useMemo(() => dados.filter((n) => {
     if (status && n.status !== status) return false;

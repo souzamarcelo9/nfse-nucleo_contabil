@@ -9,20 +9,7 @@ import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf
 import QRCode from "qrcode";
 import { apenasDigitos, formatarCpfCnpj, formatarMoeda } from "./util";
 
-const desesc = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
-
-/** Primeiro valor da tag dentro do trecho (ou ""). */
-function tag(xml: string | undefined, nome: string): string {
-  if (!xml) return "";
-  const m = xml.match(new RegExp(`<${nome}(?:\\s[^>]*)?>([\\s\\S]*?)</${nome}>`));
-  return m ? desesc(m[1].trim()) : "";
-}
-/** Trecho interno do primeiro grupo com esse nome. */
-function grupo(xml: string | undefined, nome: string): string {
-  if (!xml) return "";
-  const m = xml.match(new RegExp(`<${nome}(?:\\s[^>]*)?>([\\s\\S]*?)</${nome}>`));
-  return m ? m[1] : "";
-}
+import { grupo, tag } from "./xml/tags";
 
 export interface DadosDanfse {
   chave: string; numero: string; competencia: string; emissao: string; processamento: string;
@@ -37,9 +24,12 @@ export interface DadosDanfse {
 
 const num = (s: string) => Number(s.replace(",", ".")) || 0;
 const dataBr = (iso: string) => { const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}:\d{2}))?/); return m ? `${m[3]}/${m[2]}/${m[1]}${m[4] ? " " + m[4] : ""}` : iso; };
-const endereco = (g: string) => {
+const cep8 = (c: string) => { const d = c.replace(/\D/g, ""); return d ? d.padStart(8, "0").replace(/^(\d{5})(\d{3})$/, "$1-$2") : ""; };
+const fone = (f: string) => { const d = f.replace(/\D/g, ""); return d.length === 11 ? d.replace(/^(\d{2})(\d{5})(\d{4})$/, "($1) $2-$3") : d.length === 10 ? d.replace(/^(\d{2})(\d{4})(\d{4})$/, "($1) $2-$3") : f; };
+const endereco = (g: string, munPadrao = "") => {
   const l = [tag(g, "xLgr"), tag(g, "nro"), tag(g, "xCpl")].filter(Boolean).join(", ");
-  const r = [tag(g, "xBairro"), [tag(g, "xMun"), tag(g, "UF")].filter(Boolean).join("/"), tag(g, "CEP") && `CEP ${tag(g, "CEP").replace(/^(\d{5})(\d{3})$/, "$1-$2")}`].filter(Boolean).join(" · ");
+  const mun = tag(g, "xMun") || (tag(g, "cMun") && tag(g, "cMun") === munPadrao.split("|")[0] ? munPadrao.split("|")[1] : "");
+  const r = [tag(g, "xBairro"), [mun, tag(g, "UF")].filter(Boolean).join("/"), tag(g, "CEP") && `CEP ${cep8(tag(g, "CEP"))}`].filter(Boolean).join(" · ");
   return [l, r].filter(Boolean).join(" — ");
 };
 
@@ -63,10 +53,10 @@ export function extrairDadosDanfse(nfseXml: string): DadosDanfse {
     municipioEmissor: tag(inf, "xLocEmi"), localPrestacao: tag(inf, "xLocPrestacao"),
     prestador: {
       doc: tag(emit, "CNPJ") || tag(emit, "CPF"), im: tag(emit, "IM"), nome: tag(emit, "xNome"), fantasia: tag(emit, "xFant"),
-      endereco: endereco(grupo(emit, "enderNac")), fone: tag(emit, "fone"), email: tag(emit, "email"),
+      endereco: endereco(grupo(emit, "enderNac"), `${tag(grupo(dps, "infDPS") || dps, "cLocEmi") || tag(dps, "cLocEmi")}|${tag(inf, "xLocEmi")}`), fone: fone(tag(emit, "fone")), email: tag(emit, "email"),
       simples: sn === "3" ? "Optante - Microempresa ou Empresa de Pequeno Porte (ME/EPP)" : sn === "2" ? "Optante - Microempreendedor Individual (MEI)" : sn === "1" ? "Não optante" : "",
     },
-    tomador: { doc: tag(toma, "CNPJ") || tag(toma, "CPF"), nome: tag(toma, "xNome"), endereco: endereco(grupo(toma, "end")), fone: tag(toma, "fone"), email: tag(toma, "email") },
+    tomador: { doc: tag(toma, "CNPJ") || tag(toma, "CPF"), nome: tag(toma, "xNome"), endereco: endereco(grupo(toma, "end")), fone: fone(tag(toma, "fone")), email: tag(toma, "email") },
     servico: { cTribNac: tag(serv, "cTribNac"), xTribNac: tag(inf, "xTribNac"), cTribMun: tag(serv, "cTribMun"), descricao: tag(serv, "xDescServ") },
     tributacao: {
       issqn: tag(tribMun, "tribISSQN") === "1" ? "Operação tributável" : tag(tribMun, "tribISSQN"),
