@@ -13,6 +13,7 @@ const entrada = {
 };
 const numero = { nDPS: 3, serie: "00001", reaproveitada: false };
 const NFSE = '<NFSe><infNFSe><nNFSe>1</nNFSe><cStat>100</cStat></infNFSe></NFSe>';
+const nfseDe = (valor: string, doc = "21407072811") => `<NFSe><infNFSe Id="NFS${"2".repeat(50)}"><nNFSe>7</nNFSe><cStat>100</cStat><valores><vLiq>${valor}</vLiq></valores><DPS><infDPS><dCompet>2026-12-01</dCompet><toma><CPF>${doc}</CPF><xNome>X</xNome></toma><serv><cServ><cTribNac>171901</cTribNac><cTribMun>001</cTribMun><xDescServ>Teste</xDescServ></cServ></serv><valores><vServPrest><vServ>${valor}</vServ></vServPrest></valores></infDPS></DPS></infNFSe></NFSe>`;
 const ok201 = { status: 201, data: { idDps: "DPS1", chaveAcesso: "1".repeat(50), nfseXmlGZipB64: compactarXml(NFSE), alertas: [] } };
 const rej = (codigo: string) => ({ status: 400, data: { erros: [{ Codigo: codigo, Descricao: "x" }] } });
 
@@ -71,10 +72,20 @@ test("falha de rede é distinguida de rejeição", async () => {
 test("reenvio: se a DPS já virou NFS-e, recupera sem enviar de novo", async () => {
   const { m } = simular([
     { status: 200, data: { chaveAcesso: "2".repeat(50) } },
-    { status: 200, data: { nfseXmlGZipB64: compactarXml(NFSE) } },
+    { status: 200, data: { nfseXmlGZipB64: compactarXml(nfseDe("15.00")) } },
   ]);
   const r = await provedorNacional.emitir({ empresa: EMPRESA, cred, entrada, ambiente: "homologacao", numero: { ...numero, reaproveitada: true } });
   assert.equal(r.ok, true); assert.equal(r.chaveAcesso, "2".repeat(50)); assert.equal(m.mock.callCount(), 2); m.mock.restore();
+});
+
+test("reenvio: NFS-e de OUTRO sistema com a mesma série/número NÃO é adotada (E0014 volta ao chamador)", async () => {
+  const { m } = simular([
+    { status: 200, data: { chaveAcesso: "2".repeat(50) } },
+    { status: 200, data: { nfseXmlGZipB64: compactarXml(nfseDe("99.00", "00000000191")) } },
+    rej("E0014"),
+  ]);
+  const r = await provedorNacional.emitir({ empresa: EMPRESA, cred, entrada, ambiente: "homologacao", numero: { ...numero, reaproveitada: true } });
+  assert.equal(r.ok, false); assert.equal(r.erros[0].codigo, "E0014"); m.mock.restore();
 });
 
 test("cancelamento aceito e rejeitado", async () => {

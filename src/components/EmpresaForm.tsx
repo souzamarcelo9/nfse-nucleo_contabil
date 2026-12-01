@@ -11,6 +11,7 @@ type Dados = Partial<Empresa> & { endereco?: NonNullable<Empresa["endereco"]> };
 
 export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; inicial?: Empresa; onSalvo: (empresaId: string) => void }) {
   const edicao = !!inicial;
+  const [proxN, setProxN] = useState("");
   const [d, setD] = useState<Dados>(inicial || { codigoMunicipio: "3550308", regime: "simples_me_epp", regApTribSN: 1, pTotTribSN: 6, ambiente: "homologacao", cTribNacPadrao: "040101", cTribMunPadrao: "001", endereco: {} });
   const [erro, setErro] = useState(""); const [ok, setOk] = useState(""); const [busy, setBusy] = useState(false); const [buscando, setBuscando] = useState(false);
   const set = (k: keyof Empresa, v: any) => setD((x) => ({ ...x, [k]: v }));
@@ -29,7 +30,7 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
   async function salvar(e: React.FormEvent) {
     e.preventDefault(); setErro(""); setOk(""); setBusy(true);
     try {
-      const corpo: any = { ...d }; delete corpo.id; delete corpo.certificado; delete corpo.nfseEnviaIM; delete corpo.nfseAssinatura;
+      const corpo: any = { ...d }; delete corpo.id; delete corpo.certificado; delete corpo.nfseEnviaIM; delete corpo.nfseAssinatura; if (edicao && proxN) corpo.proximoNDps = proxN;
       if (edicao) { delete corpo.cnpj; await api(`/api/e/${eid}/empresas/${inicial!.id}`, { metodo: "PATCH", corpo }); setOk("Alterações salvas."); onSalvo(inicial!.id); }
       else { const r = await api(`/api/e/${eid}/empresas`, { corpo }); onSalvo(r.empresaId); }
     } catch (err: any) { setErro(err.message); } finally { setBusy(false); }
@@ -78,6 +79,10 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
             {Object.entries(AMBIENTES).map(([k, v]) => <option key={k} value={k}>{v.rotulo}</option>)}
           </select>
         </Campo>
+        <div className="grid sm:grid-cols-3 gap-4">
+          <Campo rotulo="Série da DPS" dica="Cada série tem numeração própria. Padrão do portal: 10. Não use 1 (Doctor Jads) nem 900 (portal do governo)."><input className="input" inputMode="numeric" maxLength={5} placeholder="10" value={d.serieDps || ""} onChange={(e) => set("serieDps", e.target.value.replace(/\D/g, ""))} /></Campo>
+          {edicao && <Campo rotulo="Próximo número da DPS (opcional)" dica="Só avança. Em branco = não alterar. Vale para o ambiente e a série acima."><input className="input" inputMode="numeric" value={proxN} onChange={(e) => setProxN(e.target.value.replace(/\D/g, ""))} /></Campo>}
+        </div>
         {d.ambiente === "producao" && <Alerta tom="aviso">Em produção as notas têm validade fiscal e geram obrigações. Teste antes em produção restrita.</Alerta>}
       </section>
 

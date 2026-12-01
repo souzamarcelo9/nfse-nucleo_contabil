@@ -17,6 +17,7 @@ import { municipioPorIbge } from "../../municipios";
 import { montarIdDps } from "../../layouts/dps-1.01";
 import type { ProvedorNfse, ResultadoEmissao } from "../types";
 import { assinarDps, assinarPedidoEvento, type AlgoritmoAssinatura } from "./assinatura";
+import { nfseConfereComEntrada } from "../../xml/confere";
 import { baixarDanfse, consultarPorIdDps, enviarDps, enviarEvento, extrairDadosNfse } from "./sefin";
 import { resumirErros } from "./erros";
 
@@ -34,7 +35,7 @@ export const provedorNacional: ProvedorNfse = {
     if (numero.reaproveitada) {
       try {
         const ja = await consultarPorIdDps({ ambiente, idDps, cred });
-        if (ja.encontrada && ja.nfseXml) {
+        if (ja.encontrada && ja.nfseXml && nfseConfereComEntrada(ja.nfseXml, entrada)) {
           return { ok: true, chaveAcesso: ja.chaveAcesso, idDps, nfseXml: ja.nfseXml, dpsXml: "", erros: [], resumo: "NFS-e recuperada na Sefin (DPS já processada).", alertas: [] };
         }
       } catch { /* a consulta prévia é só uma garantia extra: segue com o envio */ }

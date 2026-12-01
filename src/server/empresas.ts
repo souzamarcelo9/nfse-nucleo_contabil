@@ -67,6 +67,11 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
     if (!["homologacao", "producao"].includes(d.ambiente)) throw new ApiError(400, "Ambiente inválido.");
     out.ambiente = d.ambiente;
   } else if (!parcial) out.ambiente = "homologacao";
+  if (tem("serieDps")) {
+    const v = apenasDigitos(d.serieDps);
+    if (v && !(Number(v) >= 1 && Number(v) <= 49999)) throw new ApiError(400, "A série da DPS deve ficar entre 1 e 49999 (900 é a série do portal do governo).");
+    out.serieDps = v ? String(Number(v)) : "";
+  }
   if (tem("cTribNacPadrao")) {
     const c = apenasDigitos(d.cTribNacPadrao);
     if (c && !servicoPorCodigo(c)) throw new ApiError(400, "Serviço padrão não encontrado na lista nacional.");

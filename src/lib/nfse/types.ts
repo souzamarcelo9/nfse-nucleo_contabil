@@ -51,6 +51,7 @@ export interface Empresa {
   regApTribSN: number; // 1 = tudo apurado pelo Simples Nacional
   pTotTribSN: number; // % aproximado de tributos (alíquota efetiva do Simples)
   ambiente: Ambiente;
+  serieDps?: string; // série da DPS (1–49999). Cada série tem numeração própria.
   cTribNacPadrao?: string;
   cTribMunPadrao?: string;
   servicosFavoritos?: ServicoFavorito[];

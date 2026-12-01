@@ -4,8 +4,11 @@ import { ApiError } from "./http";
 import { lerCredencial } from "./certificados";
 import { provedorDoMunicipio } from "@/lib/nfse/providers";
 import { extrairDadosNfse } from "@/lib/nfse/providers/nacional";
+import { consultarPorIdDps } from "@/lib/nfse/providers/nacional/sefin";
+import { nfseConfereComEntrada } from "@/lib/nfse/xml/confere";
 import { normalizarErros } from "@/lib/nfse/providers/nacional/erros";
-import { SERIE_PADRAO, montarIdDps } from "@/lib/nfse/layouts/dps-1.01";
+import { idContador, serieDaEmpresa } from "@/lib/nfse/numeracao";
+import { montarIdDps } from "@/lib/nfse/layouts/dps-1.01";
 import { municipioPorIbge } from "@/lib/nfse/municipios";
 import { servicoPorCodigo, restricaoServico } from "@/lib/nfse/servicos";
 import { apenasDigitos, textoLivre, validarCpfCnpj } from "@/lib/nfse/util";
@@ -44,9 +47,9 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
 
 /** Próximo nDPS da empresa — contador transacional, separado por ambiente
  * (os números de teste não consomem a sequência de produção). */
-async function proximoNumero(escritorioId: string, empresaId: string, ambiente: Ambiente): Promise<number> {
+export async function proximoNumero(escritorioId: string, empresaId: string, ambiente: Ambiente, serie: string): Promise<number> {
   const db = adminDb();
-  const ref = db.doc(`escritorios/${escritorioId}/empresas/${empresaId}/contadores/nfse_${ambiente}`);
+  const ref = db.doc(`escritorios/${escritorioId}/empresas/${empresaId}/contadores/${idContador(ambiente, serie)}`);
   return db.runTransaction(async (tx) => {
     const s = await tx.get(ref);
     const prox = (s.exists ? Number(s.data()!.ultimo) || 0 : 0) + 1;
@@ -69,7 +72,7 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
 
   const notaId = `n_${entrada.chaveIdempotencia}`;
   const notaRef = db.doc(`escritorios/${p.escritorioId}/notas/${notaId}`);
-  const serie = SERIE_PADRAO;
+  const serie = serieDaEmpresa(empresa);
 
   // Reserva a nota (idempotência) e o número da DPS na mesma transação lógica.
   const reserva = await db.runTransaction(async (tx) => {
@@ -79,7 +82,7 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
     const agora = Date.now();
     const emAndamento = n?.status === "processando" && n.processandoDesde?.toMillis && agora - n.processandoDesde.toMillis() < LIMITE_PROCESSANDO_MS;
     if (emAndamento) throw new ApiError(409, "Esta nota já está sendo processada. Aguarde alguns segundos.");
-    const reaproveitada = !!(n?.dps && n.dps.ambiente === ambiente);
+    const reaproveitada = !!(n?.dps && n.dps.ambiente === ambiente && Number(n.dps.serie) === Number(serie));
     tx.set(notaRef, {
       empresaId: p.empresaId, empresaCnpj: empresa.cnpj, empresaNome: empresa.razaoSocial, ambiente, status: "processando",
       processandoDesde: FieldValue.serverTimestamp(),
@@ -93,10 +96,10 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
     return { notaId, status: reserva.pronta.status, resumo: "Esta nota já foi emitida.", chaveAcesso: reserva.pronta.chaveAcesso, numeroNfse: reserva.pronta.numeroNfse };
   }
 
-  const reaproveitada = (reserva as { reaproveitada: boolean }).reaproveitada;
+  let reaproveitada = (reserva as { reaproveitada: boolean }).reaproveitada;
   let dps = (reserva as { dpsExistente: { nDPS: number; serie: string; ambiente: Ambiente } | null }).dpsExistente;
   if (!dps) {
-    dps = { nDPS: await proximoNumero(p.escritorioId, p.empresaId, ambiente), serie, ambiente };
+    dps = { nDPS: await proximoNumero(p.escritorioId, p.empresaId, ambiente, serie), serie, ambiente };
     await notaRef.update({ dps });
   }
 
@@ -109,8 +112,24 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
   }
 
   const provedor = provedorDoMunicipio(empresa.codigoMunicipio);
-  const r = await provedor.emitir({ empresa, cred, entrada, ambiente, numero: { nDPS: dps.nDPS, serie: dps.serie, reaproveitada } });
-  const idDps = montarIdDps({ cLocEmi: empresa.codigoMunicipio, cnpj: empresa.cnpj, serie: dps.serie, nDPS: dps.nDPS });
+  let r = await provedor.emitir({ empresa, cred, entrada, ambiente, numero: { nDPS: dps.nDPS, serie: dps.serie, reaproveitada } });
+  let idDps = montarIdDps({ cLocEmi: empresa.codigoMunicipio, cnpj: empresa.cnpj, serie: dps.serie, nDPS: dps.nDPS });
+
+  // E0014 = série+número já usados por OUTRA NFS-e (outro sistema, portal do governo…). Antes de pular o número,
+  // confere se a nota existente não é a nossa (resposta perdida): se for, adota; se não for, usa o próximo número.
+  for (let tentativa = 0; tentativa < 8 && !r.ok && normalizarErros(r.erros).some((e) => e.codigo === "E0014"); tentativa++) {
+    const ja = await consultarPorIdDps({ ambiente, idDps, cred }).catch(() => null);
+    if (!ja) break; // não dá para saber se a nota é nossa: não arrisca duplicar
+    if (ja.encontrada && ja.nfseXml && nfseConfereComEntrada(ja.nfseXml, entrada)) {
+      r = { ok: true, chaveAcesso: ja.chaveAcesso, idDps, nfseXml: ja.nfseXml, dpsXml: "", erros: [], resumo: "NFS-e recuperada na Sefin (DPS já processada).", alertas: [] } as typeof r;
+      break;
+    }
+    dps = { nDPS: await proximoNumero(p.escritorioId, p.empresaId, ambiente, dps.serie), serie: dps.serie, ambiente };
+    await notaRef.update({ dps });
+    reaproveitada = false;
+    idDps = montarIdDps({ cLocEmi: empresa.codigoMunicipio, cnpj: empresa.cnpj, serie: dps.serie, nDPS: dps.nDPS });
+    r = await provedor.emitir({ empresa, cred, entrada, ambiente, numero: { nDPS: dps.nDPS, serie: dps.serie, reaproveitada: false } });
+  }
 
   if (r.ok && r.nfseXml && r.chaveAcesso) {
     const info = extrairDadosNfse(r.nfseXml);

@@ -1,0 +1,307 @@
+diff --git a/src/app/api/e/[eid]/empresas/[emid]/route.ts b/src/app/api/e/[eid]/empresas/[emid]/route.ts
+index 60873c1..386c110 100644
+--- a/src/app/api/e/[eid]/empresas/[emid]/route.ts
++++ b/src/app/api/e/[eid]/empresas/[emid]/route.ts
+@@ -2,6 +2,7 @@ import { adminDb, FieldValue } from "@/server/firebaseAdmin";
+ import { ApiError, exigirMembro, idValido, lerJson, responder } from "@/server/http";
+ import { normalizarEmpresa } from "@/server/empresas";
+ import { carregarEmpresa } from "@/server/emissao";
++import { idContador, serieDaEmpresa } from "@/lib/nfse/numeracao";
+ 
+ export const runtime = "nodejs";
+ 
+@@ -12,7 +13,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ eid: s
+     await exigirMembro(req, eid, ["admin"]);
+     if (!idValido(emid)) throw new ApiError(400, "Empresa inválida.");
+     const atual = await carregarEmpresa(eid, emid);
+-    const dados = normalizarEmpresa(await lerJson(req), true);
++    const corpo = await lerJson<Record<string, any>>(req);
++    const dados = normalizarEmpresa(corpo, true);
++    const proximo = corpo.proximoNDps === undefined || corpo.proximoNDps === "" ? null : Number(corpo.proximoNDps);
++    if (proximo !== null && !(Number.isInteger(proximo) && proximo >= 1 && proximo <= 999_999_999)) throw new ApiError(400, "Informe um número inteiro maior que zero para o próximo número da DPS.");
+     if (dados.cnpj && dados.cnpj !== atual.cnpj) {
+       // Mudar o CNPJ muda o Id das DPS e o titular esperado do certificado: exige cadastro novo.
+       throw new ApiError(400, "O CNPJ não pode ser alterado. Cadastre uma nova empresa.");
+@@ -20,6 +24,19 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ eid: s
+     // Trocar de ambiente zera o aprendizado de IM/assinatura (podem variar entre testes e produção).
+     const extra = dados.ambiente && dados.ambiente !== atual.ambiente ? { nfseEnviaIM: FieldValue.delete(), nfseAssinatura: FieldValue.delete() } : {};
+     await adminDb().doc(`escritorios/${eid}/empresas/${emid}`).update({ ...dados, ...extra, atualizadoEm: FieldValue.serverTimestamp() });
+-    return { ok: true };
++    // Próximo número da DPS: só avança (nunca volta, para não reutilizar número já enviado).
++    let numeracao: { serie: string; proximo: number } | undefined;
++    if (proximo !== null) {
++      const amb = dados.ambiente || atual.ambiente;
++      const serie = serieDaEmpresa({ serieDps: dados.serieDps ?? atual.serieDps });
++      const ref = adminDb().doc(`escritorios/${eid}/empresas/${emid}/contadores/${idContador(amb === "producao" ? "producao" : "homologacao", serie)}`);
++      await adminDb().runTransaction(async (tx) => {
++        const s = await tx.get(ref);
++        const ultimo = s.exists ? Number(s.data()!.ultimo) || 0 : 0;
++        tx.set(ref, { ultimo: Math.max(ultimo, proximo - 1), atualizadoEm: FieldValue.serverTimestamp() }, { merge: true });
++      });
++      numeracao = { serie, proximo };
++    }
++    return { ok: true, numeracao };
+   });
+ }
+diff --git a/src/components/EmpresaForm.tsx b/src/components/EmpresaForm.tsx
+index 089fc64..11acd51 100644
+--- a/src/components/EmpresaForm.tsx
++++ b/src/components/EmpresaForm.tsx
+@@ -11,6 +11,7 @@ type Dados = Partial<Empresa> & { endereco?: NonNullable<Empresa["endereco"]> };
+ 
+ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; inicial?: Empresa; onSalvo: (empresaId: string) => void }) {
+   const edicao = !!inicial;
++  const [proxN, setProxN] = useState("");
+   const [d, setD] = useState<Dados>(inicial || { codigoMunicipio: "3550308", regime: "simples_me_epp", regApTribSN: 1, pTotTribSN: 6, ambiente: "homologacao", cTribNacPadrao: "040101", cTribMunPadrao: "001", endereco: {} });
+   const [erro, setErro] = useState(""); const [ok, setOk] = useState(""); const [busy, setBusy] = useState(false); const [buscando, setBuscando] = useState(false);
+   const set = (k: keyof Empresa, v: any) => setD((x) => ({ ...x, [k]: v }));
+@@ -29,7 +30,7 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
+   async function salvar(e: React.FormEvent) {
+     e.preventDefault(); setErro(""); setOk(""); setBusy(true);
+     try {
+-      const corpo: any = { ...d }; delete corpo.id; delete corpo.certificado; delete corpo.nfseEnviaIM; delete corpo.nfseAssinatura;
++      const corpo: any = { ...d }; delete corpo.id; delete corpo.certificado; delete corpo.nfseEnviaIM; delete corpo.nfseAssinatura; if (edicao && proxN) corpo.proximoNDps = proxN;
+       if (edicao) { delete corpo.cnpj; await api(`/api/e/${eid}/empresas/${inicial!.id}`, { metodo: "PATCH", corpo }); setOk("Alterações salvas."); onSalvo(inicial!.id); }
+       else { const r = await api(`/api/e/${eid}/empresas`, { corpo }); onSalvo(r.empresaId); }
+     } catch (err: any) { setErro(err.message); } finally { setBusy(false); }
+@@ -78,6 +79,10 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
+             {Object.entries(AMBIENTES).map(([k, v]) => <option key={k} value={k}>{v.rotulo}</option>)}
+           </select>
+         </Campo>
++        <div className="grid sm:grid-cols-3 gap-4">
++          <Campo rotulo="Série da DPS" dica="Cada série tem numeração própria. Padrão do portal: 10. Não use 1 (Doctor Jads) nem 900 (portal do governo)."><input className="input" inputMode="numeric" maxLength={5} placeholder="10" value={d.serieDps || ""} onChange={(e) => set("serieDps", e.target.value.replace(/\D/g, ""))} /></Campo>
++          {edicao && <Campo rotulo="Próximo número da DPS (opcional)" dica="Só avança. Em branco = não alterar. Vale para o ambiente e a série acima."><input className="input" inputMode="numeric" value={proxN} onChange={(e) => setProxN(e.target.value.replace(/\D/g, ""))} /></Campo>}
++        </div>
+         {d.ambiente === "producao" && <Alerta tom="aviso">Em produção as notas têm validade fiscal e geram obrigações. Teste antes em produção restrita.</Alerta>}
+       </section>
+ 
+diff --git a/src/lib/nfse/numeracao.ts b/src/lib/nfse/numeracao.ts
+new file mode 100644
+index 0000000..fa22f45
+--- /dev/null
++++ b/src/lib/nfse/numeracao.ts
+@@ -0,0 +1,7 @@
++import type { Ambiente, Empresa } from "./types";
++
++/** Série própria do portal (a série 1 é a do Doctor Jads e a 900 é a do portal do governo). */
++export const SERIE_NUCLEO = "10";
++export const serieDaEmpresa = (e: Pick<Empresa, "serieDps">) => String(Number(e.serieDps) || Number(SERIE_NUCLEO));
++/** Série 1 mantém o contador antigo (sem série no nome) por compatibilidade. */
++export const idContador = (ambiente: Ambiente, serie: string) => (Number(serie) === 1 ? `nfse_${ambiente}` : `nfse_${ambiente}_${Number(serie)}`);
+diff --git a/src/lib/nfse/providers/nacional/index.ts b/src/lib/nfse/providers/nacional/index.ts
+index de09090..08f88ab 100644
+--- a/src/lib/nfse/providers/nacional/index.ts
++++ b/src/lib/nfse/providers/nacional/index.ts
+@@ -17,6 +17,7 @@ import { municipioPorIbge } from "../../municipios";
+ import { montarIdDps } from "../../layouts/dps-1.01";
+ import type { ProvedorNfse, ResultadoEmissao } from "../types";
+ import { assinarDps, assinarPedidoEvento, type AlgoritmoAssinatura } from "./assinatura";
++import { nfseConfereComEntrada } from "../../xml/confere";
+ import { baixarDanfse, consultarPorIdDps, enviarDps, enviarEvento, extrairDadosNfse } from "./sefin";
+ import { resumirErros } from "./erros";
+ 
+@@ -34,7 +35,7 @@ export const provedorNacional: ProvedorNfse = {
+     if (numero.reaproveitada) {
+       try {
+         const ja = await consultarPorIdDps({ ambiente, idDps, cred });
+-        if (ja.encontrada && ja.nfseXml) {
++        if (ja.encontrada && ja.nfseXml && nfseConfereComEntrada(ja.nfseXml, entrada)) {
+           return { ok: true, chaveAcesso: ja.chaveAcesso, idDps, nfseXml: ja.nfseXml, dpsXml: "", erros: [], resumo: "NFS-e recuperada na Sefin (DPS já processada).", alertas: [] };
+         }
+       } catch { /* a consulta prévia é só uma garantia extra: segue com o envio */ }
+diff --git a/src/lib/nfse/types.ts b/src/lib/nfse/types.ts
+index 0ab3e3f..0ddd8aa 100644
+--- a/src/lib/nfse/types.ts
++++ b/src/lib/nfse/types.ts
+@@ -51,6 +51,7 @@ export interface Empresa {
+   regApTribSN: number; // 1 = tudo apurado pelo Simples Nacional
+   pTotTribSN: number; // % aproximado de tributos (alíquota efetiva do Simples)
+   ambiente: Ambiente;
++  serieDps?: string; // série da DPS (1–49999). Cada série tem numeração própria.
+   cTribNacPadrao?: string;
+   cTribMunPadrao?: string;
+   servicosFavoritos?: ServicoFavorito[];
+diff --git a/src/lib/nfse/xml/confere.ts b/src/lib/nfse/xml/confere.ts
+new file mode 100644
+index 0000000..fcac747
+--- /dev/null
++++ b/src/lib/nfse/xml/confere.ts
+@@ -0,0 +1,14 @@
++import { apenasDigitos } from "../util";
++import { lerNfse } from "./ler-nfse";
++import type { EntradaEmissao } from "../types";
++
++/** A NFS-e achada pelo Id da DPS é mesmo a que estamos emitindo? (Evita "adotar" a nota de outro
++ * sistema que usou a mesma série/número.) Compara tomador, serviço, valor e descrição. */
++export function nfseConfereComEntrada(nfseXml: string, e: Pick<EntradaEmissao, "tomador" | "cTribNac" | "valor" | "discriminacao">): boolean {
++  try {
++    const r = lerNfse(nfseXml);
++    const norm = (s: string) => s.replace(/\s+/g, " ").trim();
++    return r.servico.cTribNac === e.cTribNac && Math.abs(r.valorServico - e.valor) < 0.005
++      && apenasDigitos(r.tomador.doc) === apenasDigitos(e.tomador.cpfCnpj) && norm(r.servico.descricao) === norm(e.discriminacao);
++  } catch { return false; }
++}
+diff --git a/src/server/emissao.ts b/src/server/emissao.ts
+index 0cc0d29..1963173 100644
+--- a/src/server/emissao.ts
++++ b/src/server/emissao.ts
+@@ -4,8 +4,11 @@ import { ApiError } from "./http";
+ import { lerCredencial } from "./certificados";
+ import { provedorDoMunicipio } from "@/lib/nfse/providers";
+ import { extrairDadosNfse } from "@/lib/nfse/providers/nacional";
++import { consultarPorIdDps } from "@/lib/nfse/providers/nacional/sefin";
++import { nfseConfereComEntrada } from "@/lib/nfse/xml/confere";
+ import { normalizarErros } from "@/lib/nfse/providers/nacional/erros";
+-import { SERIE_PADRAO, montarIdDps } from "@/lib/nfse/layouts/dps-1.01";
++import { idContador, serieDaEmpresa } from "@/lib/nfse/numeracao";
++import { montarIdDps } from "@/lib/nfse/layouts/dps-1.01";
+ import { municipioPorIbge } from "@/lib/nfse/municipios";
+ import { servicoPorCodigo, restricaoServico } from "@/lib/nfse/servicos";
+ import { apenasDigitos, textoLivre, validarCpfCnpj } from "@/lib/nfse/util";
+@@ -44,9 +47,9 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
+ 
+ /** Próximo nDPS da empresa — contador transacional, separado por ambiente
+  * (os números de teste não consomem a sequência de produção). */
+-async function proximoNumero(escritorioId: string, empresaId: string, ambiente: Ambiente): Promise<number> {
++export async function proximoNumero(escritorioId: string, empresaId: string, ambiente: Ambiente, serie: string): Promise<number> {
+   const db = adminDb();
+-  const ref = db.doc(`escritorios/${escritorioId}/empresas/${empresaId}/contadores/nfse_${ambiente}`);
++  const ref = db.doc(`escritorios/${escritorioId}/empresas/${empresaId}/contadores/${idContador(ambiente, serie)}`);
+   return db.runTransaction(async (tx) => {
+     const s = await tx.get(ref);
+     const prox = (s.exists ? Number(s.data()!.ultimo) || 0 : 0) + 1;
+@@ -69,7 +72,7 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
+ 
+   const notaId = `n_${entrada.chaveIdempotencia}`;
+   const notaRef = db.doc(`escritorios/${p.escritorioId}/notas/${notaId}`);
+-  const serie = SERIE_PADRAO;
++  const serie = serieDaEmpresa(empresa);
+ 
+   // Reserva a nota (idempotência) e o número da DPS na mesma transação lógica.
+   const reserva = await db.runTransaction(async (tx) => {
+@@ -79,7 +82,7 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
+     const agora = Date.now();
+     const emAndamento = n?.status === "processando" && n.processandoDesde?.toMillis && agora - n.processandoDesde.toMillis() < LIMITE_PROCESSANDO_MS;
+     if (emAndamento) throw new ApiError(409, "Esta nota já está sendo processada. Aguarde alguns segundos.");
+-    const reaproveitada = !!(n?.dps && n.dps.ambiente === ambiente);
++    const reaproveitada = !!(n?.dps && n.dps.ambiente === ambiente && Number(n.dps.serie) === Number(serie));
+     tx.set(notaRef, {
+       empresaId: p.empresaId, empresaCnpj: empresa.cnpj, empresaNome: empresa.razaoSocial, ambiente, status: "processando",
+       processandoDesde: FieldValue.serverTimestamp(),
+@@ -93,10 +96,10 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
+     return { notaId, status: reserva.pronta.status, resumo: "Esta nota já foi emitida.", chaveAcesso: reserva.pronta.chaveAcesso, numeroNfse: reserva.pronta.numeroNfse };
+   }
+ 
+-  const reaproveitada = (reserva as { reaproveitada: boolean }).reaproveitada;
++  let reaproveitada = (reserva as { reaproveitada: boolean }).reaproveitada;
+   let dps = (reserva as { dpsExistente: { nDPS: number; serie: string; ambiente: Ambiente } | null }).dpsExistente;
+   if (!dps) {
+-    dps = { nDPS: await proximoNumero(p.escritorioId, p.empresaId, ambiente), serie, ambiente };
++    dps = { nDPS: await proximoNumero(p.escritorioId, p.empresaId, ambiente, serie), serie, ambiente };
+     await notaRef.update({ dps });
+   }
+ 
+@@ -109,8 +112,24 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
+   }
+ 
+   const provedor = provedorDoMunicipio(empresa.codigoMunicipio);
+-  const r = await provedor.emitir({ empresa, cred, entrada, ambiente, numero: { nDPS: dps.nDPS, serie: dps.serie, reaproveitada } });
+-  const idDps = montarIdDps({ cLocEmi: empresa.codigoMunicipio, cnpj: empresa.cnpj, serie: dps.serie, nDPS: dps.nDPS });
++  let r = await provedor.emitir({ empresa, cred, entrada, ambiente, numero: { nDPS: dps.nDPS, serie: dps.serie, reaproveitada } });
++  let idDps = montarIdDps({ cLocEmi: empresa.codigoMunicipio, cnpj: empresa.cnpj, serie: dps.serie, nDPS: dps.nDPS });
++
++  // E0014 = série+número já usados por OUTRA NFS-e (outro sistema, portal do governo…). Antes de pular o número,
++  // confere se a nota existente não é a nossa (resposta perdida): se for, adota; se não for, usa o próximo número.
++  for (let tentativa = 0; tentativa < 8 && !r.ok && normalizarErros(r.erros).some((e) => e.codigo === "E0014"); tentativa++) {
++    const ja = await consultarPorIdDps({ ambiente, idDps, cred }).catch(() => null);
++    if (!ja) break; // não dá para saber se a nota é nossa: não arrisca duplicar
++    if (ja.encontrada && ja.nfseXml && nfseConfereComEntrada(ja.nfseXml, entrada)) {
++      r = { ok: true, chaveAcesso: ja.chaveAcesso, idDps, nfseXml: ja.nfseXml, dpsXml: "", erros: [], resumo: "NFS-e recuperada na Sefin (DPS já processada).", alertas: [] } as typeof r;
++      break;
++    }
++    dps = { nDPS: await proximoNumero(p.escritorioId, p.empresaId, ambiente, dps.serie), serie: dps.serie, ambiente };
++    await notaRef.update({ dps });
++    reaproveitada = false;
++    idDps = montarIdDps({ cLocEmi: empresa.codigoMunicipio, cnpj: empresa.cnpj, serie: dps.serie, nDPS: dps.nDPS });
++    r = await provedor.emitir({ empresa, cred, entrada, ambiente, numero: { nDPS: dps.nDPS, serie: dps.serie, reaproveitada: false } });
++  }
+ 
+   if (r.ok && r.nfseXml && r.chaveAcesso) {
+     const info = extrairDadosNfse(r.nfseXml);
+diff --git a/src/server/empresas.ts b/src/server/empresas.ts
+index 41adc9e..db679b4 100644
+--- a/src/server/empresas.ts
++++ b/src/server/empresas.ts
+@@ -67,6 +67,11 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
+     if (!["homologacao", "producao"].includes(d.ambiente)) throw new ApiError(400, "Ambiente inválido.");
+     out.ambiente = d.ambiente;
+   } else if (!parcial) out.ambiente = "homologacao";
++  if (tem("serieDps")) {
++    const v = apenasDigitos(d.serieDps);
++    if (v && !(Number(v) >= 1 && Number(v) <= 49999)) throw new ApiError(400, "A série da DPS deve ficar entre 1 e 49999 (900 é a série do portal do governo).");
++    out.serieDps = v ? String(Number(v)) : "";
++  }
+   if (tem("cTribNacPadrao")) {
+     const c = apenasDigitos(d.cTribNacPadrao);
+     if (c && !servicoPorCodigo(c)) throw new ApiError(400, "Serviço padrão não encontrado na lista nacional.");
+diff --git a/tests/confere.test.ts b/tests/confere.test.ts
+new file mode 100644
+index 0000000..86449ff
+--- /dev/null
++++ b/tests/confere.test.ts
+@@ -0,0 +1,19 @@
++import test from "node:test";
++import assert from "node:assert/strict";
++import { nfseConfereComEntrada } from "../src/lib/nfse/xml/confere";
++import { idContador, serieDaEmpresa } from "../src/lib/nfse/numeracao";
++import fs from "node:fs";
++const xml = fs.readFileSync(new URL("./fixtures/nfse-simples-real.xml", import.meta.url), "utf8");
++const base = { tomador: { cpfCnpj: "09954396721", nome: "x" }, cTribNac: "171901", valor: 10, discriminacao: "TESTE PRODUÇÃO RESTRITA — notas de teste, sem validade fiscal (NUCLEO ORGANIZACAO CONTABIL LTDA)" };
++
++test("confere: mesma nota é reconhecida; valor/tomador/serviço diferentes não", () => {
++  assert.equal(nfseConfereComEntrada(xml, base), true);
++  assert.equal(nfseConfereComEntrada(xml, { ...base, valor: 11 }), false);
++  assert.equal(nfseConfereComEntrada(xml, { ...base, tomador: { cpfCnpj: "21407072811", nome: "x" } }), false);
++  assert.equal(nfseConfereComEntrada(xml, { ...base, cTribNac: "040101" }), false);
++  assert.equal(nfseConfereComEntrada("<x/>", base), false);
++});
++test("série padrão do portal é 10 e o contador da série 1 mantém o nome antigo", () => {
++  assert.equal(serieDaEmpresa({}), "10"); assert.equal(serieDaEmpresa({ serieDps: "7" }), "7");
++  assert.equal(idContador("producao", "1"), "nfse_producao"); assert.equal(idContador("producao", "10"), "nfse_producao_10");
++});
+diff --git a/tests/provedor.test.ts b/tests/provedor.test.ts
+index a79bca2..8ff42be 100644
+--- a/tests/provedor.test.ts
++++ b/tests/provedor.test.ts
+@@ -13,6 +13,7 @@ const entrada = {
+ };
+ const numero = { nDPS: 3, serie: "00001", reaproveitada: false };
+ const NFSE = '<NFSe><infNFSe><nNFSe>1</nNFSe><cStat>100</cStat></infNFSe></NFSe>';
++const nfseDe = (valor: string, doc = "21407072811") => `<NFSe><infNFSe Id="NFS${"2".repeat(50)}"><nNFSe>7</nNFSe><cStat>100</cStat><valores><vLiq>${valor}</vLiq></valores><DPS><infDPS><dCompet>2026-12-01</dCompet><toma><CPF>${doc}</CPF><xNome>X</xNome></toma><serv><cServ><cTribNac>171901</cTribNac><cTribMun>001</cTribMun><xDescServ>Teste</xDescServ></cServ></serv><valores><vServPrest><vServ>${valor}</vServ></vServPrest></valores></infDPS></DPS></infNFSe></NFSe>`;
+ const ok201 = { status: 201, data: { idDps: "DPS1", chaveAcesso: "1".repeat(50), nfseXmlGZipB64: compactarXml(NFSE), alertas: [] } };
+ const rej = (codigo: string) => ({ status: 400, data: { erros: [{ Codigo: codigo, Descricao: "x" }] } });
+ 
+@@ -71,12 +72,22 @@ test("falha de rede é distinguida de rejeição", async () => {
+ test("reenvio: se a DPS já virou NFS-e, recupera sem enviar de novo", async () => {
+   const { m } = simular([
+     { status: 200, data: { chaveAcesso: "2".repeat(50) } },
+-    { status: 200, data: { nfseXmlGZipB64: compactarXml(NFSE) } },
++    { status: 200, data: { nfseXmlGZipB64: compactarXml(nfseDe("15.00")) } },
+   ]);
+   const r = await provedorNacional.emitir({ empresa: EMPRESA, cred, entrada, ambiente: "homologacao", numero: { ...numero, reaproveitada: true } });
+   assert.equal(r.ok, true); assert.equal(r.chaveAcesso, "2".repeat(50)); assert.equal(m.mock.callCount(), 2); m.mock.restore();
+ });
+ 
++test("reenvio: NFS-e de OUTRO sistema com a mesma série/número NÃO é adotada (E0014 volta ao chamador)", async () => {
++  const { m } = simular([
++    { status: 200, data: { chaveAcesso: "2".repeat(50) } },
++    { status: 200, data: { nfseXmlGZipB64: compactarXml(nfseDe("99.00", "00000000191")) } },
++    rej("E0014"),
++  ]);
++  const r = await provedorNacional.emitir({ empresa: EMPRESA, cred, entrada, ambiente: "homologacao", numero: { ...numero, reaproveitada: true } });
++  assert.equal(r.ok, false); assert.equal(r.erros[0].codigo, "E0014"); m.mock.restore();
++});
++
+ test("cancelamento aceito e rejeitado", async () => {
+   const chave = "35503082265450627000190000000000000126114648728137";
+   const base = { empresa: EMPRESA, cred, ambiente: "homologacao" as const, chaveAcesso: chave, cMotivo: "1", xMotivo: "Erro na emissão da nota" };
