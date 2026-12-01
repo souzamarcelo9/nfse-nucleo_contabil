@@ -59,6 +59,8 @@ export interface Empresa {
   // Aprendidos automaticamente na primeira emissão aceita:
   nfseEnviaIM?: boolean;
   nfseAssinatura?: "sha1" | "sha256";
+  /** Esquema do DPS aceito pela Sefin em cada ambiente (aprendido; ver ESQUEMA_PADRAO). */
+  nfseEsquema?: Partial<Record<Ambiente, { finNFSe: boolean; indDest: boolean }>>;
   ativo?: boolean;
 }
 

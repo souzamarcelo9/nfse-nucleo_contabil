@@ -17,6 +17,7 @@ import { municipioPorIbge } from "../../municipios";
 import { montarIdDps } from "../../layouts/dps-1.01";
 import type { ProvedorNfse, ResultadoEmissao } from "../types";
 import { assinarDps, assinarPedidoEvento, type AlgoritmoAssinatura } from "./assinatura";
+import { ESQUEMA_PADRAO } from "../../layouts/dps-1.01";
 import { nfseConfereComEntrada } from "../../xml/confere";
 import { baixarDanfse, consultarPorIdDps, enviarDps, enviarEvento, extrairDadosNfse } from "./sefin";
 import { resumirErros } from "./erros";
@@ -43,7 +44,9 @@ export const provedorNacional: ProvedorNfse = {
 
     const { dhEmi, data } = agoraSaoPaulo();
     const cTribMun = entrada.cTribMun || (mun.cTribMunObrigatorio ? mun.sugerirCTribMun(entrada.cTribNac) : "");
+    let esquema = { ...ESQUEMA_PADRAO[ambiente], ...(empresa.nfseEsquema?.[ambiente] || {}) };
     const montar = (incluirIM: boolean) => layout.montarDpsXml({
+      esquema,
       ambiente, dhEmi, dCompet: entrada.dCompet || data, empresa, nDPS: numero.nDPS, serie: numero.serie,
       incluirIM, cTribNac: entrada.cTribNac, cTribMun, discriminacao: entrada.discriminacao,
       valor: entrada.valor, issRetido: entrada.issRetido, tomador: entrada.tomador,
@@ -58,7 +61,7 @@ export const provedorNacional: ProvedorNfse = {
     let assinada = dpsXml;
     let usado: AlgoritmoAssinatura = preferido;
     try {
-      for (let volta = 0; volta < 2; volta++) {
+      for (let volta = 0; volta < 4; volta++) {
         for (const alg of ordem) {
           assinada = assinarDps(dpsXml, cred.keyPem, cred.certPem, alg);
           resultado = await enviarDps({ ambiente, dpsAssinadaXml: assinada, cred });
@@ -69,6 +72,16 @@ export const provedorNacional: ProvedorNfse = {
         const codigos = resultado && !resultado.ok ? resultado.erros.map((e) => e.codigo) : [];
         if (codigos.includes("E0120") && incluirIM) { incluirIM = false; dpsXml = montar(false); continue; }
         if (codigos.includes("E0116") && !incluirIM && empresa.inscricaoMunicipal) { incluirIM = true; dpsXml = montar(true); continue; }
+        // E1235 (esquema XML): a Sefin diz qual campo do DPS sobra ou falta. Ajusta e reenvia (ex.: produção ainda no esquema antigo).
+        if (codigos.includes("E1235") && resultado && !resultado.ok) {
+          const texto = JSON.stringify(resultado.erros);
+          const ant = esquema;
+          if (/invalid child element .?finNFSe/i.test(texto)) esquema = { finNFSe: false, indDest: false };
+          else if (/invalid child element .?indDest/i.test(texto)) esquema = { ...esquema, indDest: false };
+          else if (/expected:[^)]*indDest/i.test(texto) && /invalid child element .?serv/i.test(texto)) esquema = { ...esquema, indDest: true };
+          else if (/expected:[^)]*finNFSe/i.test(texto)) esquema = { ...esquema, finNFSe: true };
+          if (esquema.finNFSe !== ant.finNFSe || esquema.indDest !== ant.indDest) { dpsXml = montar(incluirIM); continue; }
+        }
         break;
       }
     } catch (err) {
@@ -84,10 +97,10 @@ export const provedorNacional: ProvedorNfse = {
 
     if (resultado!.ok) {
       const r = resultado as Extract<typeof resultado, { ok: true }>;
-      return { ok: true, http: r.http, chaveAcesso: r.chaveAcesso, idDps: r.idDps || idDps, nfseXml: r.nfseXml, dpsXml: assinada, erros: [], resumo: "NFS-e emitida.", alertas: r.alertas, algoritmoUsado: usado, enviouIM: incluirIM };
+      return { ok: true, http: r.http, chaveAcesso: r.chaveAcesso, idDps: r.idDps || idDps, nfseXml: r.nfseXml, dpsXml: assinada, erros: [], resumo: "NFS-e emitida.", alertas: r.alertas, algoritmoUsado: usado, enviouIM: incluirIM, esquemaUsado: esquema };
     }
     const f = resultado as Extract<typeof resultado, { ok: false }>;
-    return { ok: false, http: f.http, dpsXml: assinada, erros: f.erros, bruto: f.bruto, resumo: resumirErros(f.erros, f.http), algoritmoUsado: usado, enviouIM: incluirIM };
+    return { ok: false, http: f.http, dpsXml: assinada, erros: f.erros, bruto: f.bruto, resumo: resumirErros(f.erros, f.http), algoritmoUsado: usado, enviouIM: incluirIM, esquemaUsado: esquema };
   },
 
   async cancelar({ empresa, cred, ambiente, chaveAcesso, cMotivo, xMotivo }) {

@@ -98,3 +98,29 @@ test("cancelamento aceito e rejeitado", async () => {
   r = await provedorNacional.cancelar(base);
   assert.equal(r.ok, false); assert.equal(r.erros[0].codigo, "E0822"); s.m.mock.restore();
 });
+
+const rejXml = (msg: string) => ({ status: 400, data: { erros: [{ Codigo: "E1235", Descricao: "Falha no esquema XML do DF-e.", Complemento: msg }] } });
+
+test("E1235: Sefin no esquema antigo — remove finNFSe/indDest e reenvia", async () => {
+  const { m, corpos } = simular([rejXml("The element 'infDPS' has invalid child element 'finNFSe'. List of possible elements expected: 'cMotivoEmisTI, chNFSeRej, cLocEmi'"), ok201]);
+  const r = await provedorNacional.emitir({ empresa: EMPRESA, cred, entrada, ambiente: "homologacao", numero });
+  assert.equal(r.ok, true); assert.deepEqual(r.esquemaUsado, { finNFSe: false, indDest: false });
+  assert.match(corpos[0], /<finNFSe>0<\/finNFSe>/); assert.match(corpos[0], /<indDest>0<\/indDest>/);
+  assert.doesNotMatch(corpos[corpos.length - 1], /finNFSe|indDest/); m.mock.restore();
+});
+
+test("E1235: esquema novo — 'indDest' esperado antes de 'serv' liga o campo", async () => {
+  const { m, corpos } = simular([rejXml("The element 'infDPS' has invalid child element 'serv'. List of possible elements expected: 'indDest'"), ok201]);
+  const r = await provedorNacional.emitir({ empresa: { ...EMPRESA, nfseEsquema: { producao: { finNFSe: true, indDest: false } } }, cred, entrada, ambiente: "producao", numero });
+  assert.equal(r.ok, true); assert.deepEqual(r.esquemaUsado, { finNFSe: true, indDest: true });
+  assert.doesNotMatch(corpos[0], /indDest/); assert.match(corpos[corpos.length - 1], /<indDest>0<\/indDest>/); m.mock.restore();
+});
+
+test("esquema padrão: produção restrita envia finNFSe+indDest; produção (esquema antigo) não", async () => {
+  let s = simular([ok201]);
+  await provedorNacional.emitir({ empresa: EMPRESA, cred, entrada, ambiente: "homologacao", numero });
+  assert.match(s.corpos[0], /<finNFSe>/); assert.match(s.corpos[0], /<indDest>/); s.m.mock.restore();
+  s = simular([ok201]);
+  await provedorNacional.emitir({ empresa: { ...EMPRESA, ambiente: "producao" }, cred, entrada, ambiente: "producao", numero });
+  assert.doesNotMatch(s.corpos[0], /finNFSe|indDest/); s.m.mock.restore();
+});

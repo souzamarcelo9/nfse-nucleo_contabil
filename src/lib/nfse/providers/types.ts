@@ -19,6 +19,7 @@ export interface ResultadoEmissao {
   alertas?: unknown[];
   algoritmoUsado?: "sha1" | "sha256";
   enviouIM?: boolean;
+  esquemaUsado?: { finNFSe: boolean; indDest: boolean };
   falhaDeRede?: string;
 }
 

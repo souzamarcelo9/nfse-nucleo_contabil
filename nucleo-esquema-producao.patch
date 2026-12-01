@@ -1,0 +1,175 @@
+diff --git a/src/lib/nfse/layouts/dps-1.01.ts b/src/lib/nfse/layouts/dps-1.01.ts
+index 4bbf019..00a06bd 100644
+--- a/src/lib/nfse/layouts/dps-1.01.ts
++++ b/src/lib/nfse/layouts/dps-1.01.ts
+@@ -5,6 +5,7 @@
+  * (SefinNacional_1.6.0) é mais novo que o XSD v1.01 de 09/02/2026 — exige
+  * <finNFSe> logo depois de <tpEmit> (descoberto pelo erro E1235).
+  * <indDest>0</indDest> (destinatário = próprio tomador) logo antes de <serv> (E1235, dez/2026).
++ * Esses dois campos dependem do esquema de cada ambiente: ver ESQUEMA_PADRAO e o ajuste automático em providers/nacional.
+  *
+  * Para um novo leiaute, crie `dps-X.YY.ts` com a mesma assinatura e registre
+  * em `layouts/index.ts`; a empresa/município escolhe a versão.
+@@ -41,8 +42,17 @@ export interface ParametrosDps {
+   valor: number;
+   issRetido: boolean;
+   tomador: Partial<TomadorNota>;
++  /** Campos que só os esquemas mais novos da Sefin aceitam (a produção restrita já exige; a produção pode ainda recusar). */
++  esquema?: EsquemaDps;
+ }
+ 
++export interface EsquemaDps { finNFSe: boolean; indDest: boolean }
++/** Esquema esperado por ambiente, até a Sefin informar o contrário (o sistema se adapta ao erro E1235 e memoriza). */
++export const ESQUEMA_PADRAO: Record<Ambiente, EsquemaDps> = {
++  homologacao: { finNFSe: true, indDest: true },
++  producao: { finNFSe: false, indDest: false },
++};
++
+ export function montarDpsXml(p: ParametrosDps): string {
+   const e = p.empresa;
+   const cnpj = apenasDigitos(e.cnpj);
+@@ -76,7 +86,7 @@ export function montarDpsXml(p: ParametrosDps): string {
+     : "";
+ 
+   const im = apenasDigitos(e.inscricaoMunicipal);
+-  return `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infDPS Id="${id}"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${p.dhEmi}</dhEmi><verAplic>${VER_APLIC}</verAplic><serie>${serie}</serie><nDPS>${p.nDPS}</nDPS><dCompet>${p.dCompet}</dCompet><tpEmit>1</tpEmit><finNFSe>0</finNFSe><cLocEmi>${cLocEmi}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ>${p.incluirIM && im && im.length <= 15 ? `<IM>${im}</IM>` : ""}${regTrib}</prest>${toma}<indDest>0</indDest><serv><locPrest><cLocPrestacao>${apenasDigitos(p.cLocPrestacao || cLocEmi)}</cLocPrestacao></locPrest><cServ><cTribNac>${cTribNac}</cTribNac>${cTribMun ? `<cTribMun>${cTribMun}</cTribMun>` : ""}<xDescServ>${esc(descricao)}</xDescServ></cServ></serv><valores><vServPrest><vServ>${dec2(valor)}</vServ></vServPrest>${trib}</valores></infDPS></DPS>`;
++  return `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infDPS Id="${id}"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${p.dhEmi}</dhEmi><verAplic>${VER_APLIC}</verAplic><serie>${serie}</serie><nDPS>${p.nDPS}</nDPS><dCompet>${p.dCompet}</dCompet><tpEmit>1</tpEmit>${p.esquema?.finNFSe === false ? "" : "<finNFSe>0</finNFSe>"}<cLocEmi>${cLocEmi}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ>${p.incluirIM && im && im.length <= 15 ? `<IM>${im}</IM>` : ""}${regTrib}</prest>${toma}${p.esquema?.indDest === false ? "" : "<indDest>0</indDest>"}<serv><locPrest><cLocPrestacao>${apenasDigitos(p.cLocPrestacao || cLocEmi)}</cLocPrestacao></locPrest><cServ><cTribNac>${cTribNac}</cTribNac>${cTribMun ? `<cTribMun>${cTribMun}</cTribMun>` : ""}<xDescServ>${esc(descricao)}</xDescServ></cServ></serv><valores><vServPrest><vServ>${dec2(valor)}</vServ></vServPrest>${trib}</valores></infDPS></DPS>`;
+ }
+ 
+ /**
+diff --git a/src/lib/nfse/providers/nacional/index.ts b/src/lib/nfse/providers/nacional/index.ts
+index 08f88ab..7abd2c8 100644
+--- a/src/lib/nfse/providers/nacional/index.ts
++++ b/src/lib/nfse/providers/nacional/index.ts
+@@ -17,6 +17,7 @@ import { municipioPorIbge } from "../../municipios";
+ import { montarIdDps } from "../../layouts/dps-1.01";
+ import type { ProvedorNfse, ResultadoEmissao } from "../types";
+ import { assinarDps, assinarPedidoEvento, type AlgoritmoAssinatura } from "./assinatura";
++import { ESQUEMA_PADRAO } from "../../layouts/dps-1.01";
+ import { nfseConfereComEntrada } from "../../xml/confere";
+ import { baixarDanfse, consultarPorIdDps, enviarDps, enviarEvento, extrairDadosNfse } from "./sefin";
+ import { resumirErros } from "./erros";
+@@ -43,7 +44,9 @@ export const provedorNacional: ProvedorNfse = {
+ 
+     const { dhEmi, data } = agoraSaoPaulo();
+     const cTribMun = entrada.cTribMun || (mun.cTribMunObrigatorio ? mun.sugerirCTribMun(entrada.cTribNac) : "");
++    let esquema = { ...ESQUEMA_PADRAO[ambiente], ...(empresa.nfseEsquema?.[ambiente] || {}) };
+     const montar = (incluirIM: boolean) => layout.montarDpsXml({
++      esquema,
+       ambiente, dhEmi, dCompet: entrada.dCompet || data, empresa, nDPS: numero.nDPS, serie: numero.serie,
+       incluirIM, cTribNac: entrada.cTribNac, cTribMun, discriminacao: entrada.discriminacao,
+       valor: entrada.valor, issRetido: entrada.issRetido, tomador: entrada.tomador,
+@@ -58,7 +61,7 @@ export const provedorNacional: ProvedorNfse = {
+     let assinada = dpsXml;
+     let usado: AlgoritmoAssinatura = preferido;
+     try {
+-      for (let volta = 0; volta < 2; volta++) {
++      for (let volta = 0; volta < 4; volta++) {
+         for (const alg of ordem) {
+           assinada = assinarDps(dpsXml, cred.keyPem, cred.certPem, alg);
+           resultado = await enviarDps({ ambiente, dpsAssinadaXml: assinada, cred });
+@@ -69,6 +72,16 @@ export const provedorNacional: ProvedorNfse = {
+         const codigos = resultado && !resultado.ok ? resultado.erros.map((e) => e.codigo) : [];
+         if (codigos.includes("E0120") && incluirIM) { incluirIM = false; dpsXml = montar(false); continue; }
+         if (codigos.includes("E0116") && !incluirIM && empresa.inscricaoMunicipal) { incluirIM = true; dpsXml = montar(true); continue; }
++        // E1235 (esquema XML): a Sefin diz qual campo do DPS sobra ou falta. Ajusta e reenvia (ex.: produção ainda no esquema antigo).
++        if (codigos.includes("E1235") && resultado && !resultado.ok) {
++          const texto = JSON.stringify(resultado.erros);
++          const ant = esquema;
++          if (/invalid child element .?finNFSe/i.test(texto)) esquema = { finNFSe: false, indDest: false };
++          else if (/invalid child element .?indDest/i.test(texto)) esquema = { ...esquema, indDest: false };
++          else if (/expected:[^)]*indDest/i.test(texto) && /invalid child element .?serv/i.test(texto)) esquema = { ...esquema, indDest: true };
++          else if (/expected:[^)]*finNFSe/i.test(texto)) esquema = { ...esquema, finNFSe: true };
++          if (esquema.finNFSe !== ant.finNFSe || esquema.indDest !== ant.indDest) { dpsXml = montar(incluirIM); continue; }
++        }
+         break;
+       }
+     } catch (err) {
+@@ -84,10 +97,10 @@ export const provedorNacional: ProvedorNfse = {
+ 
+     if (resultado!.ok) {
+       const r = resultado as Extract<typeof resultado, { ok: true }>;
+-      return { ok: true, http: r.http, chaveAcesso: r.chaveAcesso, idDps: r.idDps || idDps, nfseXml: r.nfseXml, dpsXml: assinada, erros: [], resumo: "NFS-e emitida.", alertas: r.alertas, algoritmoUsado: usado, enviouIM: incluirIM };
++      return { ok: true, http: r.http, chaveAcesso: r.chaveAcesso, idDps: r.idDps || idDps, nfseXml: r.nfseXml, dpsXml: assinada, erros: [], resumo: "NFS-e emitida.", alertas: r.alertas, algoritmoUsado: usado, enviouIM: incluirIM, esquemaUsado: esquema };
+     }
+     const f = resultado as Extract<typeof resultado, { ok: false }>;
+-    return { ok: false, http: f.http, dpsXml: assinada, erros: f.erros, bruto: f.bruto, resumo: resumirErros(f.erros, f.http), algoritmoUsado: usado, enviouIM: incluirIM };
++    return { ok: false, http: f.http, dpsXml: assinada, erros: f.erros, bruto: f.bruto, resumo: resumirErros(f.erros, f.http), algoritmoUsado: usado, enviouIM: incluirIM, esquemaUsado: esquema };
+   },
+ 
+   async cancelar({ empresa, cred, ambiente, chaveAcesso, cMotivo, xMotivo }) {
+diff --git a/src/lib/nfse/providers/types.ts b/src/lib/nfse/providers/types.ts
+index ee8aabd..46bf4e4 100644
+--- a/src/lib/nfse/providers/types.ts
++++ b/src/lib/nfse/providers/types.ts
+@@ -19,6 +19,7 @@ export interface ResultadoEmissao {
+   alertas?: unknown[];
+   algoritmoUsado?: "sha1" | "sha256";
+   enviouIM?: boolean;
++  esquemaUsado?: { finNFSe: boolean; indDest: boolean };
+   falhaDeRede?: string;
+ }
+ 
+diff --git a/src/lib/nfse/types.ts b/src/lib/nfse/types.ts
+index 0ddd8aa..482f6b6 100644
+--- a/src/lib/nfse/types.ts
++++ b/src/lib/nfse/types.ts
+@@ -59,6 +59,8 @@ export interface Empresa {
+   // Aprendidos automaticamente na primeira emissão aceita:
+   nfseEnviaIM?: boolean;
+   nfseAssinatura?: "sha1" | "sha256";
++  /** Esquema do DPS aceito pela Sefin em cada ambiente (aprendido; ver ESQUEMA_PADRAO). */
++  nfseEsquema?: Partial<Record<Ambiente, { finNFSe: boolean; indDest: boolean }>>;
+   ativo?: boolean;
+ }
+ 
+diff --git a/src/server/emissao.ts b/src/server/emissao.ts
+index 1963173..68f67ec 100644
+--- a/src/server/emissao.ts
++++ b/src/server/emissao.ts
+@@ -142,6 +142,11 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
+     if (r.algoritmoUsado && (empresa.nfseAssinatura !== r.algoritmoUsado || (empresa.nfseEnviaIM === true) !== (r.enviouIM === true))) {
+       await db.doc(`escritorios/${p.escritorioId}/empresas/${p.empresaId}`).update({ nfseAssinatura: r.algoritmoUsado, nfseEnviaIM: r.enviouIM === true }).catch(() => {});
+     }
++    // Memoriza o esquema do DPS que a Sefin aceitou neste ambiente.
++    const eq = r.esquemaUsado, antEq = empresa.nfseEsquema?.[ambiente];
++    if (eq && (eq.finNFSe !== antEq?.finNFSe || eq.indDest !== antEq?.indDest)) {
++      await db.doc(`escritorios/${p.escritorioId}/empresas/${p.empresaId}`).update({ [`nfseEsquema.${ambiente}`]: eq }).catch(() => {});
++    }
+     return { notaId, status: "autorizada", resumo: `NFS-e nº ${info.nNFSe || "—"} emitida.`, chaveAcesso: r.chaveAcesso, numeroNfse: info.nNFSe };
+   }
+ 
+diff --git a/tests/provedor.test.ts b/tests/provedor.test.ts
+index 8ff42be..0e92ec7 100644
+--- a/tests/provedor.test.ts
++++ b/tests/provedor.test.ts
+@@ -98,3 +98,29 @@ test("cancelamento aceito e rejeitado", async () => {
+   r = await provedorNacional.cancelar(base);
+   assert.equal(r.ok, false); assert.equal(r.erros[0].codigo, "E0822"); s.m.mock.restore();
+ });
++
++const rejXml = (msg: string) => ({ status: 400, data: { erros: [{ Codigo: "E1235", Descricao: "Falha no esquema XML do DF-e.", Complemento: msg }] } });
++
++test("E1235: Sefin no esquema antigo — remove finNFSe/indDest e reenvia", async () => {
++  const { m, corpos } = simular([rejXml("The element 'infDPS' has invalid child element 'finNFSe'. List of possible elements expected: 'cMotivoEmisTI, chNFSeRej, cLocEmi'"), ok201]);
++  const r = await provedorNacional.emitir({ empresa: EMPRESA, cred, entrada, ambiente: "homologacao", numero });
++  assert.equal(r.ok, true); assert.deepEqual(r.esquemaUsado, { finNFSe: false, indDest: false });
++  assert.match(corpos[0], /<finNFSe>0<\/finNFSe>/); assert.match(corpos[0], /<indDest>0<\/indDest>/);
++  assert.doesNotMatch(corpos[corpos.length - 1], /finNFSe|indDest/); m.mock.restore();
++});
++
++test("E1235: esquema novo — 'indDest' esperado antes de 'serv' liga o campo", async () => {
++  const { m, corpos } = simular([rejXml("The element 'infDPS' has invalid child element 'serv'. List of possible elements expected: 'indDest'"), ok201]);
++  const r = await provedorNacional.emitir({ empresa: { ...EMPRESA, nfseEsquema: { producao: { finNFSe: true, indDest: false } } }, cred, entrada, ambiente: "producao", numero });
++  assert.equal(r.ok, true); assert.deepEqual(r.esquemaUsado, { finNFSe: true, indDest: true });
++  assert.doesNotMatch(corpos[0], /indDest/); assert.match(corpos[corpos.length - 1], /<indDest>0<\/indDest>/); m.mock.restore();
++});
++
++test("esquema padrão: produção restrita envia finNFSe+indDest; produção (esquema antigo) não", async () => {
++  let s = simular([ok201]);
++  await provedorNacional.emitir({ empresa: EMPRESA, cred, entrada, ambiente: "homologacao", numero });
++  assert.match(s.corpos[0], /<finNFSe>/); assert.match(s.corpos[0], /<indDest>/); s.m.mock.restore();
++  s = simular([ok201]);
++  await provedorNacional.emitir({ empresa: { ...EMPRESA, ambiente: "producao" }, cred, entrada, ambiente: "producao", numero });
++  assert.doesNotMatch(s.corpos[0], /finNFSe|indDest/); s.m.mock.restore();
++});

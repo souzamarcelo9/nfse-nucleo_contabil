@@ -142,6 +142,11 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
     if (r.algoritmoUsado && (empresa.nfseAssinatura !== r.algoritmoUsado || (empresa.nfseEnviaIM === true) !== (r.enviouIM === true))) {
       await db.doc(`escritorios/${p.escritorioId}/empresas/${p.empresaId}`).update({ nfseAssinatura: r.algoritmoUsado, nfseEnviaIM: r.enviouIM === true }).catch(() => {});
     }
+    // Memoriza o esquema do DPS que a Sefin aceitou neste ambiente.
+    const eq = r.esquemaUsado, antEq = empresa.nfseEsquema?.[ambiente];
+    if (eq && (eq.finNFSe !== antEq?.finNFSe || eq.indDest !== antEq?.indDest)) {
+      await db.doc(`escritorios/${p.escritorioId}/empresas/${p.empresaId}`).update({ [`nfseEsquema.${ambiente}`]: eq }).catch(() => {});
+    }
     return { notaId, status: "autorizada", resumo: `NFS-e nº ${info.nNFSe || "—"} emitida.`, chaveAcesso: r.chaveAcesso, numeroNfse: info.nNFSe };
   }
 

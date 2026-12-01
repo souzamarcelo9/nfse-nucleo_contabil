@@ -5,6 +5,7 @@
  * (SefinNacional_1.6.0) é mais novo que o XSD v1.01 de 09/02/2026 — exige
  * <finNFSe> logo depois de <tpEmit> (descoberto pelo erro E1235).
  * <indDest>0</indDest> (destinatário = próprio tomador) logo antes de <serv> (E1235, dez/2026).
+ * Esses dois campos dependem do esquema de cada ambiente: ver ESQUEMA_PADRAO e o ajuste automático em providers/nacional.
  *
  * Para um novo leiaute, crie `dps-X.YY.ts` com a mesma assinatura e registre
  * em `layouts/index.ts`; a empresa/município escolhe a versão.
@@ -41,7 +42,16 @@ export interface ParametrosDps {
   valor: number;
   issRetido: boolean;
   tomador: Partial<TomadorNota>;
+  /** Campos que só os esquemas mais novos da Sefin aceitam (a produção restrita já exige; a produção pode ainda recusar). */
+  esquema?: EsquemaDps;
 }
+
+export interface EsquemaDps { finNFSe: boolean; indDest: boolean }
+/** Esquema esperado por ambiente, até a Sefin informar o contrário (o sistema se adapta ao erro E1235 e memoriza). */
+export const ESQUEMA_PADRAO: Record<Ambiente, EsquemaDps> = {
+  homologacao: { finNFSe: true, indDest: true },
+  producao: { finNFSe: false, indDest: false },
+};
 
 export function montarDpsXml(p: ParametrosDps): string {
   const e = p.empresa;
@@ -76,7 +86,7 @@ export function montarDpsXml(p: ParametrosDps): string {
     : "";
 
   const im = apenasDigitos(e.inscricaoMunicipal);
-  return `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infDPS Id="${id}"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${p.dhEmi}</dhEmi><verAplic>${VER_APLIC}</verAplic><serie>${serie}</serie><nDPS>${p.nDPS}</nDPS><dCompet>${p.dCompet}</dCompet><tpEmit>1</tpEmit><finNFSe>0</finNFSe><cLocEmi>${cLocEmi}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ>${p.incluirIM && im && im.length <= 15 ? `<IM>${im}</IM>` : ""}${regTrib}</prest>${toma}<indDest>0</indDest><serv><locPrest><cLocPrestacao>${apenasDigitos(p.cLocPrestacao || cLocEmi)}</cLocPrestacao></locPrest><cServ><cTribNac>${cTribNac}</cTribNac>${cTribMun ? `<cTribMun>${cTribMun}</cTribMun>` : ""}<xDescServ>${esc(descricao)}</xDescServ></cServ></serv><valores><vServPrest><vServ>${dec2(valor)}</vServ></vServPrest>${trib}</valores></infDPS></DPS>`;
+  return `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infDPS Id="${id}"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${p.dhEmi}</dhEmi><verAplic>${VER_APLIC}</verAplic><serie>${serie}</serie><nDPS>${p.nDPS}</nDPS><dCompet>${p.dCompet}</dCompet><tpEmit>1</tpEmit>${p.esquema?.finNFSe === false ? "" : "<finNFSe>0</finNFSe>"}<cLocEmi>${cLocEmi}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ>${p.incluirIM && im && im.length <= 15 ? `<IM>${im}</IM>` : ""}${regTrib}</prest>${toma}${p.esquema?.indDest === false ? "" : "<indDest>0</indDest>"}<serv><locPrest><cLocPrestacao>${apenasDigitos(p.cLocPrestacao || cLocEmi)}</cLocPrestacao></locPrest><cServ><cTribNac>${cTribNac}</cTribNac>${cTribMun ? `<cTribMun>${cTribMun}</cTribMun>` : ""}<xDescServ>${esc(descricao)}</xDescServ></cServ></serv><valores><vServPrest><vServ>${dec2(valor)}</vServ></vServPrest>${trib}</valores></infDPS></DPS>`;
 }
 
 /**
