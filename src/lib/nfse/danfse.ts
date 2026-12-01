@@ -203,7 +203,7 @@ export async function gerarDanfsePdf(nfseXml: string, opcoes: { cancelada?: bool
         }
         x += b.w;
       }
-      hline(y - h);
+      hline(y - h, X0, X0 + larguraTotal);
       y -= h;
     }
     return h;
@@ -238,9 +238,9 @@ export async function gerarDanfsePdf(nfseXml: string, opcoes: { cancelada?: bool
   // O QR ocupa a coluna da direita; as linhas acima foram desenhadas só até 3/4 da largura.
   const consulta = `https://www.nfse.gov.br/ConsultaPublica/?tpc=1&chave=${d.chave}`;
   const qr = QRCode.create(consulta, { errorCorrectionLevel: "M" });
-  const n = qr.modules.size, lado = 48, cel = lado / (n + 2), qx = X0 + WI + (W - WI - lado) / 2, qy = yIni - 4 - lado;
+  const n = qr.modules.size, lado = 44, cel = lado / (n + 2), qx = X0 + WI + (W - WI - lado) / 2, qy = yIni - 3 - lado;
   for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) if (qr.modules.get(r, c)) page.drawRectangle({ x: qx + (c + 1) * cel, y: qy + lado - (r + 2) * cel, width: cel + 0.04, height: cel + 0.04, color: PRETO });
-  quebrar("A autenticidade desta NFS-e pode ser verificada pela leitura deste código QR ou pela consulta da chave de acesso no portal nacional da NFS-e", reg, 5.2, W - WI - 8).forEach((l, i) => txt(l, X0 + WI + 4, qy - 7 - i * 6.2, reg, 5.2));
+  quebrar("A autenticidade desta NFS-e pode ser verificada pela leitura deste código QR ou pela consulta da chave de acesso no portal nacional da NFS-e", reg, 5.2, W - WI - 8).forEach((l, i) => txt(l, X0 + WI + 4, qy - 5 - i * 6, reg, 5.2));
   hline(y); // fecha o bloco de identificação na largura total
 
   // --- prestador / tomador ---
