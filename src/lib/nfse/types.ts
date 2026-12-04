@@ -9,6 +9,19 @@ export const AMBIENTES: Record<Ambiente, { rotulo: string; curto: string; fiscal
 
 export type RegimeId = "simples_me_epp" | "nao_optante";
 
+/** Sistema que emite a NFS-e da empresa: Emissor Nacional (padrão) ou Nota Paulistana (webservice da Prefeitura de SP). */
+export type EmissorId = "nacional" | "paulistana";
+
+/** Padrões da empresa para a Nota Paulistana (podem ser ajustados nota a nota na emissão). */
+export interface ConfigPaulistana {
+  codigoServico: string; // código do serviço da Prefeitura, 5 dígitos (ex.: 04030)
+  aliquota: number; // ISS em % (ex.: 2)
+  nbs: string; // 9 dígitos
+  cClassTrib: string; // 6 dígitos (IBS/CBS)
+  cIndOp: string; // 6 dígitos (IBS/CBS)
+  retencaoPJ: string; // tipo de retenção PIS/COFINS/CSLL padrão quando o tomador é pessoa jurídica (0, 3–9)
+}
+
 export interface Endereco {
   cep?: string;
   logradouro?: string;
@@ -50,6 +63,8 @@ export interface Empresa {
   regime: RegimeId;
   regApTribSN: number; // 1 = tudo apurado pelo Simples Nacional
   pTotTribSN: number; // % aproximado de tributos (alíquota efetiva do Simples)
+  emissor?: EmissorId; // ausente = nacional
+  paulistana?: ConfigPaulistana;
   aliquotaIss?: number; // % do ISS — só para não optantes e só se o município não estiver ativo no Sistema Nacional (E0619)
   ambiente: Ambiente;
   serieDps?: string; // série da DPS (1–49999). Cada série tem numeração própria.
@@ -72,7 +87,7 @@ export interface TomadorNota {
   fone?: string;
 }
 
-export type StatusNota = "processando" | "autorizada" | "rejeitada" | "cancelada" | "erro";
+export type StatusNota = "processando" | "autorizada" | "rejeitada" | "cancelada" | "erro" | "validada"; // validada = teste da Nota Paulistana (nenhuma NFS-e gerada)
 
 export interface ErroSefin {
   codigo: string;
@@ -89,4 +104,8 @@ export interface EntradaEmissao {
   valor: number;
   issRetido: boolean;
   dCompet?: string; // AAAA-MM-DD (padrão: hoje)
+  /** Só para empresas da Nota Paulistana (no lugar de cTribNac/cTribMun). */
+  paulistana?: {
+    codigoServico: string; aliquota: number; tipoRetencao: string; nbs: string; cClassTrib: string; cIndOp: string;
+  };
 }

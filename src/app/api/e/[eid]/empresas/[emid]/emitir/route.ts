@@ -1,5 +1,5 @@
 import { ApiError, exigirMembro, idValido, lerJson, responder } from "@/server/http";
-import { emitirNota } from "@/server/emissao";
+import { emitir } from "@/server/emitir";
 import type { EntradaEmissao } from "@/lib/nfse/types";
 
 export const runtime = "nodejs";
@@ -11,6 +11,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ eid: st
     const s = await exigirMembro(req, eid, ["admin", "operador"]);
     if (!idValido(emid)) throw new ApiError(400, "Empresa inválida.");
     const entrada = await lerJson<EntradaEmissao>(req);
-    return await emitirNota({ escritorioId: eid, empresaId: emid, uid: s.uid, entrada });
+    return await emitir({ escritorioId: eid, empresaId: emid, uid: s.uid, entrada });
   });
 }

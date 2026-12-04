@@ -14,6 +14,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ eid: str
     const snap = await adminDb().doc(`escritorios/${eid}/notas/${nid}`).get();
     if (!snap.exists) throw new ApiError(404, "Nota não encontrada.");
     const nota = snap.data()!;
+    if (nota.emissor === "paulistana") throw new ApiError(400, "As notas da Nota Paulistana são impressas pelo portal da Prefeitura: use o botão \"Abrir na Prefeitura\".");
     if (!nota.xmlNfse) throw new ApiError(400, "Esta nota não tem XML de NFS-e autorizado.");
     let pdf: Buffer;
     try { pdf = await gerarDanfsePdf(String(nota.xmlNfse), { cancelada: nota.status === "cancelada" }); }

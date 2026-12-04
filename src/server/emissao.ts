@@ -47,9 +47,9 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
 
 /** Próximo nDPS da empresa — contador transacional, separado por ambiente
  * (os números de teste não consomem a sequência de produção). */
-export async function proximoNumero(escritorioId: string, empresaId: string, ambiente: Ambiente, serie: string): Promise<number> {
+export async function proximoNumero(escritorioId: string, empresaId: string, ambiente: Ambiente, serie: string, contadorId?: string): Promise<number> {
   const db = adminDb();
-  const ref = db.doc(`escritorios/${escritorioId}/empresas/${empresaId}/contadores/${idContador(ambiente, serie)}`);
+  const ref = db.doc(`escritorios/${escritorioId}/empresas/${empresaId}/contadores/${contadorId ?? idContador(ambiente, serie)}`);
   return db.runTransaction(async (tx) => {
     const s = await tx.get(ref);
     const prox = (s.exists ? Number(s.data()!.ultimo) || 0 : 0) + 1;

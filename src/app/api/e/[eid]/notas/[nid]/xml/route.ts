@@ -7,6 +7,7 @@ const CAMPOS: Record<string, { campo: string; sufixo: string }> = {
   nfse: { campo: "xmlNfse", sufixo: "nfse" },
   dps: { campo: "xmlDps", sufixo: "dps" },
   evento: { campo: "xmlEvento", sufixo: "cancelamento" },
+  retorno: { campo: "xmlRetorno", sufixo: "retorno" },
 };
 
 export async function GET(req: Request, { params }: { params: Promise<{ eid: string; nid: string }> }) {

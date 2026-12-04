@@ -11,7 +11,7 @@ const C14N = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
 
 /** Primeiro certificado de um PEM com cadeia (o do titular, na ordem que
  * extrairPemDoPfx devolve). */
-function primeiroCertPem(certPem: string): string {
+export function primeiroCertPem(certPem: string): string {
   const m = String(certPem).match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/);
   if (!m) throw new Error("Certificado inválido.");
   return m[0];

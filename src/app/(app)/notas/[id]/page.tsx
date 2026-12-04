@@ -1,7 +1,7 @@
 "use client";
 import { use, useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
-import { FileDown, FileCode2, Ban } from "lucide-react";
+import { FileDown, FileCode2, Ban, ExternalLink } from "lucide-react";
 import { useApp } from "@/context/AuthContext";
 import { api, baixarArquivo } from "@/lib/api";
 import { db } from "@/lib/firebase/client";
@@ -34,19 +34,23 @@ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }
       <div className="card p-5 grid sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
         <div><p className="label">Tomador</p>{n.tomador?.nome || "Não identificado"} <span className="text-ink-500">{n.tomador?.cpfCnpj && mascaraCpfCnpj(n.tomador.cpfCnpj)}</span></div>
         <div><p className="label">Valor</p><b className="text-brand-900 text-lg">{formatarMoeda(n.valor || 0)}</b>{n.issRetido && <span className="text-xs text-ink-500"> · ISS retido</span>}</div>
-        <div className="sm:col-span-2"><p className="label">Serviço</p>{n.servico?.cTribNac} — {n.servico?.descricao} <span className="text-ink-500">(compl. {n.servico?.cTribMun || "—"})</span></div>
+        <div className="sm:col-span-2"><p className="label">Serviço</p>{n.emissor === "paulistana" ? <>Código {n.servico?.codigoServico} da Prefeitura <span className="text-ink-500">· ISS {n.aliquotaIss}%{n.tipoRetencaoPisCofins && n.tipoRetencaoPisCofins !== "0" ? ` · retenção PIS/COFINS/CSLL tipo ${n.tipoRetencaoPisCofins}` : ""}</span></> : <>{n.servico?.cTribNac} — {n.servico?.descricao} <span className="text-ink-500">(compl. {n.servico?.cTribMun || "—"})</span></>}</div>
         <div className="sm:col-span-2"><p className="label">Discriminação</p><p className="whitespace-pre-wrap">{n.discriminacao}</p></div>
         {n.chaveAcesso && <div className="sm:col-span-2"><p className="label">Chave de acesso</p><p className="font-mono text-xs break-all">{n.chaveAcesso}</p></div>}
         <div><p className="label">Ambiente</p>{n.ambiente === "producao" ? "Produção" : "Produção restrita (teste)"}</div>
         {n.status === "cancelada" && <div><p className="label">Cancelamento</p>{n.cancelamento?.xMotivo || "—"}</div>}
       </div>
+      {n.status === "validada" && <Alerta tom="info">{n.resumo}</Alerta>}
+      {n.emissor === "paulistana" && n.status === "autorizada" && <Alerta tom="info">Nota emitida pela Nota Paulistana (Prefeitura). O PDF oficial é aberto no portal da Prefeitura.</Alerta>}
       {n.erros?.length > 0 && n.status !== "autorizada" && (
         <Alerta tom="erro"><p className="font-semibold mb-1">{n.resumo}</p><ul className="space-y-1.5">{n.erros.map((e: any, i: number) => <li key={i}><b>{e.codigo}</b> {e.descricao} {e.complemento && <span className="text-xs">({e.complemento})</span>}{DICAS_ERROS[e.codigo] && <span className="block text-xs">💡 {DICAS_ERROS[e.codigo]}</span>}</li>)}</ul></Alerta>
       )}
       <div className="flex flex-wrap gap-2">
+        {n.linkPrefeitura && <a className="btn-secondary" href={n.linkPrefeitura} target="_blank" rel="noopener noreferrer"><ExternalLink size={15} /> Abrir na Prefeitura (PDF)</a>}
         {n.xmlNfse && <button className="btn-secondary" onClick={() => baixar("danfse", `${nome}.pdf`)}><FileDown size={15} /> Baixar PDF (DANFSe)</button>}
         {n.xmlNfse && <button className="btn-secondary" onClick={() => baixar("xml?tipo=nfse", `${nome}-nfse.xml`)}><FileCode2 size={15} /> XML da NFS-e</button>}
-        {n.xmlDps && <button className="btn-ghost" onClick={() => baixar("xml?tipo=dps", `${nome}-dps.xml`)}>XML da DPS</button>}
+        {n.xmlRetorno && <button className="btn-secondary" onClick={() => baixar("xml?tipo=retorno", `${nome}-retorno.xml`)}><FileCode2 size={15} /> XML de retorno da Prefeitura</button>}
+        {n.xmlDps && <button className="btn-ghost" onClick={() => baixar("xml?tipo=dps", `${nome}-dps.xml`)}>{n.emissor === "paulistana" ? "XML enviado" : "XML da DPS"}</button>}
         {n.xmlEvento && <button className="btn-ghost" onClick={() => baixar("xml?tipo=evento", `${nome}-cancelamento.xml`)}>XML do cancelamento</button>}
         {podeEmitir && n.status === "autorizada" && <button className="btn-danger ml-auto" onClick={() => setCancel(true)}><Ban size={15} /> Cancelar nota</button>}
       </div>

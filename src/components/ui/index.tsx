@@ -35,6 +35,7 @@ const STATUS: Record<StatusNota, { rotulo: string; cls: string }> = {
   rejeitada: { rotulo: "Rejeitada", cls: "bg-rose-50 text-rose-700" },
   erro: { rotulo: "Falha de envio", cls: "bg-amber-50 text-amber-800" },
   processando: { rotulo: "Processando", cls: "bg-brand-50 text-brand-700" },
+  validada: { rotulo: "Teste validado", cls: "bg-sky-50 text-sky-700" },
 };
 export function SeloStatus({ status }: { status: StatusNota }) {
   const s = STATUS[status] || { rotulo: status, cls: "bg-ink-100 text-ink-500" };

@@ -4,6 +4,7 @@ import { apenasDigitos, textoLivre, validarCnpj } from "@/lib/nfse/util";
 import { MUNICIPIOS } from "@/lib/nfse/municipios";
 import { REGIMES } from "@/lib/nfse/regimes";
 import { normalizarAliquotaIss } from "@/lib/nfse/regimes/nao-optante";
+import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
 import { servicoPorCodigo } from "@/lib/nfse/servicos";
 import type { Empresa, RegimeId, ServicoFavorito } from "@/lib/nfse/types";
 
@@ -64,6 +65,23 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
     if (!(v >= 0 && v < 100)) throw new ApiError(400, "O percentual aproximado de tributos deve estar entre 0 e 99,99.");
     out.pTotTribSN = Math.round(v * 100) / 100;
   } else if (!parcial) out.pTotTribSN = 6;
+  if (tem("emissor")) {
+    if (!["nacional", "paulistana"].includes(d.emissor)) throw new ApiError(400, "Emissor inválido.");
+    out.emissor = d.emissor;
+  }
+  if (tem("paulistana") && d.paulistana && typeof d.paulistana === "object") {
+    const x = d.paulistana, dig = (v: unknown, n: number, nome: string, vazioOk = true) => {
+      const t = apenasDigitos(v); if (!t && vazioOk) return ""; if (t.length !== n) throw new ApiError(400, `${nome} deve ter ${n} dígitos.`); return t;
+    };
+    let aliquota = 0;
+    try { aliquota = normalizarAliquotaIss(x.aliquota); } catch (e: any) { throw new ApiError(400, e.message); }
+    const ret = String(x.retencaoPJ ?? "0");
+    if (!TIPOS_RETENCAO[ret]) throw new ApiError(400, "Tipo de retenção PIS/COFINS/CSLL inválido.");
+    out.paulistana = {
+      codigoServico: dig(x.codigoServico, 5, "O código do serviço da Prefeitura"), aliquota, nbs: dig(x.nbs, 9, "O NBS"),
+      cClassTrib: dig(x.cClassTrib, 6, "O cClassTrib"), cIndOp: dig(x.cIndOp, 6, "O cIndOp"), retencaoPJ: ret,
+    };
+  }
   if (tem("aliquotaIss")) {
     try { out.aliquotaIss = normalizarAliquotaIss(d.aliquotaIss); } catch (e: any) { throw new ApiError(400, e.message); }
   }
@@ -102,5 +120,8 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
     });
   }
   if (tem("ativo")) out.ativo = d.ativo !== false;
+  if (out.emissor === "paulistana" && out.regime && out.regime !== "nao_optante") {
+    throw new ApiError(400, "A Nota Paulistana atende só Lucro Presumido/Real. Empresa do Simples Nacional emite pelo Emissor Nacional.");
+  }
   return out;
 }

@@ -1,5 +1,5 @@
 import { ApiError, exigirMembro, idValido, lerJson, responder } from "@/server/http";
-import { cancelarNota } from "@/server/emissao";
+import { cancelar } from "@/server/emitir";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -13,6 +13,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ eid: st
     const { cMotivo, xMotivo } = await lerJson<{ cMotivo?: string; xMotivo?: string }>(req);
     if (!["1", "2", "9"].includes(String(cMotivo))) throw new ApiError(400, "Escolha o motivo do cancelamento.");
     if (String(xMotivo || "").trim().length < 15) throw new ApiError(400, "Descreva o motivo com pelo menos 15 caracteres.");
-    return await cancelarNota({ escritorioId: eid, notaId: nid, uid: s.uid, cMotivo: String(cMotivo), xMotivo: String(xMotivo) });
+    return await cancelar({ escritorioId: eid, notaId: nid, uid: s.uid, cMotivo: String(cMotivo), xMotivo: String(xMotivo) });
   });
 }

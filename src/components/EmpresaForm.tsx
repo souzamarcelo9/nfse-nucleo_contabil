@@ -5,7 +5,8 @@ import { api } from "@/lib/api";
 import { Alerta, Campo } from "@/components/ui";
 import { mascaraCep, mascaraCpfCnpj } from "@/lib/formatos";
 import { SERVICOS, formatarCodigoServico } from "@/lib/nfse/servicos";
-import { AMBIENTES, type Empresa } from "@/lib/nfse/types";
+import { AMBIENTES, type ConfigPaulistana, type Empresa } from "@/lib/nfse/types";
+import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
 
 type Dados = Partial<Empresa> & { endereco?: NonNullable<Empresa["endereco"]> };
 
@@ -15,6 +16,9 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
   const [d, setD] = useState<Dados>(inicial || { codigoMunicipio: "3550308", regime: "simples_me_epp", regApTribSN: 1, pTotTribSN: 6, ambiente: "homologacao", cTribNacPadrao: "040101", cTribMunPadrao: "001", endereco: {} });
   const [erro, setErro] = useState(""); const [ok, setOk] = useState(""); const [busy, setBusy] = useState(false); const [buscando, setBuscando] = useState(false);
   const set = (k: keyof Empresa, v: any) => setD((x) => ({ ...x, [k]: v }));
+  const pau = d.emissor === "paulistana";
+  const cfgPau: ConfigPaulistana = d.paulistana || { codigoServico: "", aliquota: 2, nbs: "", cClassTrib: "", cIndOp: "", retencaoPJ: "0" };
+  const setPau = (k: keyof ConfigPaulistana, v: any) => setD((x) => ({ ...x, paulistana: { ...cfgPau, ...(x.paulistana || {}), [k]: v } }));
   const setEnd = (k: string, v: string) => setD((x) => ({ ...x, endereco: { ...(x.endereco || {}), [k]: v } }));
 
   async function buscarCnpj() {
@@ -68,25 +72,49 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
         <h2 className="font-semibold text-brand-900">Configuração fiscal</h2>
         <div className="grid sm:grid-cols-3 gap-4">
           <Campo rotulo="Município emissor"><select className="input" value={d.codigoMunicipio} onChange={(e) => set("codigoMunicipio", e.target.value)}><option value="3550308">São Paulo/SP</option></select></Campo>
-          <Campo rotulo="Regime tributário"><select className="input" value={d.regime} onChange={(e) => set("regime", e.target.value)}><option value="simples_me_epp">Simples Nacional — ME/EPP</option><option value="nao_optante">Lucro Presumido / Lucro Real</option></select></Campo>
+          <Campo rotulo="Regime tributário"><select className="input" value={d.regime} onChange={(e) => setD((x) => ({ ...x, regime: e.target.value as any, ...(e.target.value === "simples_me_epp" ? { emissor: "nacional" as const } : {}) }))}><option value="simples_me_epp">Simples Nacional — ME/EPP</option><option value="nao_optante">Lucro Presumido / Lucro Real</option></select></Campo>
+          {d.regime === "nao_optante" && (
+            <Campo rotulo="Emissor da NFS-e" dica="Em São Paulo, Lucro Presumido/Real segue na Nota Paulistana. Use o Emissor Nacional só se a empresa já emite por ele.">
+              <select className="input" value={d.emissor || "nacional"} onChange={(e) => set("emissor", e.target.value)}><option value="nacional">Emissor Nacional (nfse.gov.br)</option><option value="paulistana">Nota Paulistana (Prefeitura de SP)</option></select>
+            </Campo>
+          )}
           {d.regime === "simples_me_epp" ? (<>
           <Campo rotulo="Apuração do Simples (regApTribSN)"><select className="input" value={d.regApTribSN} onChange={(e) => set("regApTribSN", Number(e.target.value))}><option value={1}>1 — Tributos federais e municipal pelo SN</option><option value={2}>2 — ISSQN fora do SN</option><option value={3}>3 — Tributos fora do SN</option></select></Campo>
           <Campo rotulo="Alíquota efetiva aproximada (%)" dica="Informativo (Lei 12.741). Confirme com a contabilidade."><input className="input" inputMode="decimal" value={String(d.pTotTribSN ?? "")} onChange={(e) => set("pTotTribSN", e.target.value.replace(",", "."))} /></Campo>
-          </>) : (
+          </>) : pau ? null : (
             <Campo rotulo="Alíquota do ISS (%) — opcional" dica="Deixe em branco: em São Paulo a Sefin aplica a alíquota do município. Só preencha se der o erro E0619."><input className="input" inputMode="decimal" value={String(d.aliquotaIss || "")} onChange={(e) => set("aliquotaIss", e.target.value.replace(",", "."))} /></Campo>
           )}
+          {!pau && (<>
           <Campo rotulo="Serviço padrão" dica={servPadrao ? `${formatarCodigoServico(servPadrao.c)} — ${servPadrao.d.slice(0, 70)}` : "Código nacional de 6 dígitos"}><input className="input" inputMode="numeric" maxLength={6} value={d.cTribNacPadrao || ""} onChange={(e) => set("cTribNacPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
           <Campo rotulo="Código complementar municipal padrão" dica="São Paulo exige. 001 = genérico (tomador pessoa jurídica)."><input className="input" inputMode="numeric" maxLength={3} value={d.cTribMunPadrao || ""} onChange={(e) => set("cTribMunPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
+          </>)}
         </div>
+        {pau && (
+          <div className="rounded-lg border border-brand-100 bg-brand-50/40 p-4 space-y-4">
+            <p className="text-sm font-semibold text-brand-900">Nota Paulistana — padrões da empresa</p>
+            <p className="text-xs text-ink-500">Ficam pré-preenchidos na emissão e podem ser ajustados nota a nota. Confirme os códigos com o contador da empresa.</p>
+            <div className="grid sm:grid-cols-3 gap-4">
+              <Campo rotulo="Código do serviço (Prefeitura)" dica="5 dígitos. Ex.: 04030 = Medicina e biomedicina; 02880 = Contabilidade e auditoria."><input className="input" inputMode="numeric" maxLength={5} value={cfgPau.codigoServico} onChange={(e) => setPau("codigoServico", e.target.value.replace(/\D/g, ""))} /></Campo>
+              <Campo rotulo="Alíquota do ISS (%)" dica="Entre 2% e 5% conforme o serviço."><input className="input" inputMode="decimal" value={String(cfgPau.aliquota ?? "")} onChange={(e) => setPau("aliquota", e.target.value.replace(",", "."))} /></Campo>
+              <Campo rotulo="Retenção PIS/COFINS/CSLL padrão (tomador PJ)" dica="Vale quando o tomador é pessoa jurídica. Para pessoa física é sempre 0."><select className="input" value={cfgPau.retencaoPJ} onChange={(e) => setPau("retencaoPJ", e.target.value)}>{Object.entries(TIPOS_RETENCAO).map(([k, t]) => <option key={k} value={k}>{t.rotulo}</option>)}</select></Campo>
+              <Campo rotulo="NBS (9 dígitos)" dica="Ex.: 123012100 (clínica médica). Reforma Tributária."><input className="input" inputMode="numeric" maxLength={9} value={cfgPau.nbs} onChange={(e) => setPau("nbs", e.target.value.replace(/\D/g, ""))} /></Campo>
+              <Campo rotulo="cClassTrib (6 dígitos)" dica="Classificação tributária IBS/CBS. Ex.: 200029 = saúde humana."><input className="input" inputMode="numeric" maxLength={6} value={cfgPau.cClassTrib} onChange={(e) => setPau("cClassTrib", e.target.value.replace(/\D/g, ""))} /></Campo>
+              <Campo rotulo="cIndOp (6 dígitos)" dica="Indicador de operação. Ex.: 030101 = serviço presencial a pessoa física."><input className="input" inputMode="numeric" maxLength={6} value={cfgPau.cIndOp} onChange={(e) => setPau("cIndOp", e.target.value.replace(/\D/g, ""))} /></Campo>
+            </div>
+            <Alerta tom="info">Nesta Prefeitura, "produção restrita" usa o método de teste: o pedido é validado, mas nenhuma NFS-e é gerada.</Alerta>
+          </div>
+        )}
         <Campo rotulo="Ambiente de emissão">
           <select className="input sm:max-w-md" value={d.ambiente} onChange={(e) => set("ambiente", e.target.value)}>
             {Object.entries(AMBIENTES).map(([k, v]) => <option key={k} value={k}>{v.rotulo}</option>)}
           </select>
         </Campo>
+        {!pau && (
         <div className="grid sm:grid-cols-3 gap-4">
           <Campo rotulo="Série da DPS" dica="Cada série tem numeração própria. Padrão do portal: 10. Não use 1 (Doctor Jads) nem 900 (portal do governo)."><input className="input" inputMode="numeric" maxLength={5} placeholder="10" value={d.serieDps || ""} onChange={(e) => set("serieDps", e.target.value.replace(/\D/g, ""))} /></Campo>
           {edicao && <Campo rotulo="Próximo número da DPS (opcional)" dica="Só avança. Em branco = não alterar. Vale para o ambiente e a série acima."><input className="input" inputMode="numeric" value={proxN} onChange={(e) => setProxN(e.target.value.replace(/\D/g, ""))} /></Campo>}
         </div>
+        )}
         {d.ambiente === "producao" && <Alerta tom="aviso">Em produção as notas têm validade fiscal e geram obrigações. Teste antes em produção restrita.</Alerta>}
       </section>
 

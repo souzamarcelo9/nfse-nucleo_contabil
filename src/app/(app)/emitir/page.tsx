@@ -14,6 +14,7 @@ import { formatarMoeda, validarCpfCnpj } from "@/lib/nfse/util";
 import { formatarCodigoServico, servicoPorCodigo, type ServicoNacional } from "@/lib/nfse/servicos";
 import { AMBIENTES } from "@/lib/nfse/types";
 import { DICAS_ERROS } from "@/lib/nfse/providers/nacional/erros";
+import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
 
 const PASSOS = ["Pessoas", "Serviço", "Valores", "Revisão"];
 const novoId = () => (crypto.randomUUID?.() || `${Date.now()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").padEnd(24, "0");
@@ -34,6 +35,9 @@ export default function Emitir() {
   const [conf, setConf] = useState<{ tom: "ok" | "aviso" | "erro"; t: string } | null>(null);
   const [busca, setBusca] = useState("");
   const [confirmar, setConfirmar] = useState(false);
+  // Nota Paulistana: códigos do serviço e da Reforma Tributária (padrões vêm da empresa) + tipo de retenção.
+  const [pau, setPau] = useState<{ codigoServico: string; aliquota: string; nbs: string; cClassTrib: string; cIndOp: string } | null>(null);
+  const [tipoRet, setTipoRet] = useState<string | null>(null);
 
   // Valores iniciais a partir da empresa (serviço padrão) — uma única vez.
   const iniciou = useRef(false);
@@ -41,7 +45,10 @@ export default function Emitir() {
     iniciou.current = true;
     const s = empresa.cTribNacPadrao ? servicoPorCodigo(empresa.cTribNacPadrao) : undefined;
     if (s) setServ(s);
+    const c = empresa.paulistana;
+    if (empresa.emissor === "paulistana") setPau({ codigoServico: c?.codigoServico || "", aliquota: String(c?.aliquota ?? 2), nbs: c?.nbs || "", cClassTrib: c?.cClassTrib || "", cIndOp: c?.cIndOp || "" });
   }
+  const ePau = empresa?.emissor === "paulistana";
   const mun = cTribMun ?? empresa?.cTribMunPadrao ?? "";
   const sugestoes = useMemo(() => {
     const q = busca.trim().toLowerCase(); if (q.length < 2) return [];
@@ -54,10 +61,14 @@ export default function Emitir() {
 
   const doc = t.cpfCnpj.replace(/\D/g, "");
   const valorNum = Number(valor.replace(/\./g, "").replace(",", ".")) || 0;
+  // Retenção de PIS/COFINS/CSLL: só existe para tomador pessoa jurídica; o padrão da empresa vale para PJ.
+  const tipoRetEf = doc.length !== 14 ? "0" : tipoRet ?? empresa.paulistana?.retencaoPJ ?? "0";
+  const aliqPau = Number(String(pau?.aliquota ?? "").replace(",", "."));
+  const pauOk = !!pau && /^\d{5}$/.test(pau.codigoServico) && aliqPau > 0 && aliqPau <= 5 && /^\d{9}$/.test(pau.nbs) && /^\d{6}$/.test(pau.cClassTrib) && /^\d{6}$/.test(pau.cIndOp);
   const valida = [
     () => (!doc || validarCpfCnpj(doc)) && (!doc || t.nome.trim().length > 1) ? "" : "Confira o CPF/CNPJ e o nome do tomador.",
-    () => (serv ? "" : "Escolha o serviço."),
-    () => (valorNum > 0 && disc.trim() && /^\d{3}$/.test(mun) ? "" : "Informe valor, discriminação e o código complementar (3 dígitos)."),
+    () => (ePau ? (pauOk ? "" : "Informe o código do serviço (5 dígitos), a alíquota do ISS (0,01 a 5%), o NBS (9), o cClassTrib (6) e o cIndOp (6).") : serv ? "" : "Escolha o serviço."),
+    () => (valorNum > 0 && disc.trim() && (ePau || /^\d{3}$/.test(mun)) ? "" : ePau ? "Informe o valor e a discriminação." : "Informe valor, discriminação e o código complementar (3 dígitos)."),
     () => "",
   ];
   function avancar() { const m = valida[passo](); if (m) return setErro(m); setErro(""); setPasso((p) => p + 1); }
@@ -80,7 +91,7 @@ export default function Emitir() {
   async function emitir() {
     setConfirmar(false); setBusy(true); setErro(""); setResultado(null);
     try {
-      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone }, cTribNac: serv!.c, cTribMun: mun, discriminacao: disc, valor: valorNum, issRetido, dCompet } });
+      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
       setResultado(r);
       if (r.status === "autorizada" && salvarCliente && doc && !clientes.dados.some((c) => (c.cpfCnpj || "") === doc)) {
         await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
@@ -89,7 +100,7 @@ export default function Emitir() {
   }
   function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "" }); setDisc(""); setValor(""); setErro(""); setConf(null); }
 
-  if (resultado?.status === "autorizada") return (
+  if (resultado?.status === "autorizada" || resultado?.status === "validada") return (
     <div className="card p-8 text-center space-y-4 max-w-xl mx-auto">
       <div className="mx-auto h-12 w-12 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center"><Check /></div>
       <h1 className="text-xl font-bold text-brand-900">{resultado.resumo}</h1>
@@ -118,7 +129,23 @@ export default function Emitir() {
           {doc && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={salvarCliente} onChange={(e) => setSalvarCliente(e.target.checked)} /> Salvar este tomador em Clientes</label>}
         </>)}
 
-        {passo === 1 && (<>
+        {passo === 1 && ePau && pau && (<>
+          <h2 className="font-semibold text-brand-900">Serviço prestado (Nota Paulistana)</h2>
+          <div className="grid sm:grid-cols-3 gap-4">
+            <Campo rotulo="Código do serviço (Prefeitura)" dica="5 dígitos. Ex.: 04030 = Medicina e biomedicina."><input className="input" inputMode="numeric" maxLength={5} value={pau.codigoServico} onChange={(e) => setPau({ ...pau, codigoServico: e.target.value.replace(/\D/g, "") })} /></Campo>
+            <Campo rotulo="Alíquota do ISS (%)" dica="Entre 0,01 e 5."><input className="input" inputMode="decimal" value={pau.aliquota} onChange={(e) => setPau({ ...pau, aliquota: e.target.value.replace(",", ".") })} /></Campo>
+          </div>
+          <div className="rounded-lg border border-brand-100 bg-brand-50/40 p-4 space-y-3">
+            <p className="text-sm font-semibold text-brand-900">IBS/CBS (Reforma Tributária)</p>
+            <div className="grid sm:grid-cols-3 gap-4">
+              <Campo rotulo="cClassTrib (6)" dica="Ex.: 200029 saúde humana."><input className="input" inputMode="numeric" maxLength={6} value={pau.cClassTrib} onChange={(e) => setPau({ ...pau, cClassTrib: e.target.value.replace(/\D/g, "") })} /></Campo>
+              <Campo rotulo="cIndOp (6)" dica="Ex.: 030101 presencial a PF."><input className="input" inputMode="numeric" maxLength={6} value={pau.cIndOp} onChange={(e) => setPau({ ...pau, cIndOp: e.target.value.replace(/\D/g, "") })} /></Campo>
+              <Campo rotulo="NBS (9)" dica="Ex.: 123012100."><input className="input" inputMode="numeric" maxLength={9} value={pau.nbs} onChange={(e) => setPau({ ...pau, nbs: e.target.value.replace(/\D/g, "") })} /></Campo>
+            </div>
+          </div>
+        </>)}
+
+        {passo === 1 && !ePau && (<>
           <h2 className="font-semibold text-brand-900">Serviço prestado</h2>
           {serv && <div className="rounded-lg bg-brand-50 border border-brand-100 p-3 text-sm"><span className="font-mono text-xs text-brand-800">{formatarCodigoServico(serv.c)}</span> — {serv.d}</div>}
           <ServicoPicker selecionado={serv?.c} favoritos={empresa.servicosFavoritos} onEscolher={(s) => { setServ(s); setConf(null); }}
@@ -129,13 +156,20 @@ export default function Emitir() {
           <h2 className="font-semibold text-brand-900">Valores e descrição</h2>
           <div className="grid sm:grid-cols-3 gap-4">
             <Campo rotulo="Valor do serviço (R$)"><input className="input" inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value.replace(/[^\d.,]/g, ""))} placeholder="0,00" /></Campo>
+            {!ePau && (<>
             <Campo rotulo="Data de competência"><input className="input" type="date" max={hojeSaoPaulo()} value={dCompet} onChange={(e) => setDCompet(e.target.value)} /></Campo>
             <Campo rotulo="Cód. complementar municipal" dica="São Paulo exige. 001 = genérico (PJ).">
               <div className="flex gap-2"><input className="input" maxLength={3} inputMode="numeric" value={mun} onChange={(e) => { setCTribMun(e.target.value.replace(/\D/g, "")); setConf(null); }} /><button type="button" className="btn-secondary !px-3 text-xs" onClick={conferir}>Conferir</button></div></Campo>
+            </>)}
           </div>
           {conf && <Alerta tom={conf.tom}>{conf.t}</Alerta>}
           <Campo rotulo="Discriminação do serviço" dica={`${disc.length}/1000`}><textarea className="input" rows={5} maxLength={1000} value={disc} onChange={(e) => setDisc(e.target.value)} placeholder="Ex.: Serviços de consultoria prestados em outubro/2026." /></Campo>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={issRetido} onChange={(e) => setIssRetido(e.target.checked)} /> ISS retido pelo tomador</label>
+          {ePau && (
+            <Campo rotulo="Retenção de PIS/COFINS/CSLL" dica={doc.length === 14 ? "Tomador pessoa jurídica: escolha o tipo de retenção (padrão da empresa já selecionado)." : "Sem retenção: o tomador não é pessoa jurídica (CNPJ)."}>
+              <select className="input" disabled={doc.length !== 14} value={tipoRetEf} onChange={(e) => setTipoRet(e.target.value)}>{Object.entries(TIPOS_RETENCAO).map(([k, t]) => <option key={k} value={k}>{t.rotulo}</option>)}</select>
+            </Campo>
+          )}
         </>)}
 
         {passo === 3 && (<>
@@ -143,10 +177,11 @@ export default function Emitir() {
           <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
             <div><dt className="label">Prestador</dt><dd>{empresa.razaoSocial}<br /><span className="text-ink-500">{mascaraCpfCnpj(empresa.cnpj)}</span></dd></div>
             <div><dt className="label">Tomador</dt><dd>{t.nome || "Não identificado"}<br /><span className="text-ink-500">{doc ? mascaraCpfCnpj(doc) : ""}</span></dd></div>
-            <div className="sm:col-span-2"><dt className="label">Serviço</dt><dd>{serv && `${formatarCodigoServico(serv.c)} — ${serv.d}`} <span className="text-ink-500">(compl. {mun})</span></dd></div>
+            <div className="sm:col-span-2"><dt className="label">Serviço</dt><dd>{ePau ? `Código ${pau?.codigoServico} da Prefeitura · ISS ${pau?.aliquota}%` : <>{serv && `${formatarCodigoServico(serv.c)} — ${serv.d}`} <span className="text-ink-500">(compl. {mun})</span></>}</dd></div>
             <div className="sm:col-span-2"><dt className="label">Discriminação</dt><dd className="whitespace-pre-wrap">{disc}</dd></div>
             <div><dt className="label">Valor</dt><dd className="text-lg font-bold text-brand-900">{formatarMoeda(valorNum)}</dd></div>
-            <div><dt className="label">Competência · ISS retido</dt><dd>{dCompet.split("-").reverse().join("/")} · {issRetido ? "Sim" : "Não"}</dd></div>
+            <div><dt className="label">Competência · ISS retido</dt><dd>{ePau ? "data da emissão" : dCompet.split("-").reverse().join("/")} · {issRetido ? "Sim" : "Não"}</dd></div>
+            {ePau && <div className="sm:col-span-2"><dt className="label">Retenção PIS/COFINS/CSLL</dt><dd>{TIPOS_RETENCAO[tipoRetEf]?.rotulo}</dd></div>}
           </dl>
           {AMBIENTES[empresa.ambiente].fiscal && <Alerta tom="aviso">Ambiente de PRODUÇÃO: esta nota terá validade fiscal.</Alerta>}
         </>)}
