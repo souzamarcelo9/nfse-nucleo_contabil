@@ -9,7 +9,9 @@
  *  - Assinatura do RPS v2: cadeia de posições fixas (IM com 12 dígitos) assinada com RSA-SHA1.
  *  - O pedido inteiro leva XMLDSig enveloped (RSA-SHA1, C14N, URI=""), sem atributo Id na raiz.
  *  - Versao fica só no Cabecalho; Cabecalho e RPS resetam o namespace (xmlns="").
- *  - ValorPIS/COFINS/INSS/IR/CSLL são obrigatórios no layout 2 (zerados quando não há retenção).
+ *  - ValorPIS/COFINS/INSS/IR/CSLL são obrigatórios no layout 2 (zerados quando não há retenção) e valem como
+ *    valor da RETENÇÃO. RetencaoPisCofins (opcional no XSD v02-5, logo antes de ValorFinalCobrado) diz quais foram retidos.
+ *  - O XML gerado aqui foi validado contra TiposNFe_v02.xsd / PedidoEnvioLoteRPS_v02.xsd (schemas-reformatributaria-v02-5).
  *  - Cancelamento: assinatura de 20 posições (IM 8 + número da NFS-e 12) + XMLDSig do pedido.
  */
 import crypto from "node:crypto";
@@ -39,6 +41,7 @@ export interface DadosRps {
   tomador: { cpfCnpj: string; nome: string };
   discriminacao: string;
   retencoes: { pis: number; cofins: number; csll: number };
+  tipoRetencao: string; // RetencaoPisCofins: 0, 3–9 (as mesmas opções da tela da Prefeitura)
   nbs: string;
   cLocPrestacao: string;
   cClassTrib: string;
@@ -73,7 +76,7 @@ export function montarXmlRps(r: DadosRps, assinatura: string): string {
   const doc = apenasDigitos(r.tomador.cpfCnpj);
   const tagDoc = !doc ? `<NaoNIF>0</NaoNIF>` : doc.length === 11 ? `<CPF>${doc}</CPF>` : `<CNPJ>${doc}</CNPJ>`;
   const v = (n: number) => n.toFixed(2);
-  return `<RPS xmlns=""><Assinatura>${assinatura}</Assinatura><ChaveRPS><InscricaoPrestador>${apenasDigitos(r.inscricaoMunicipal)}</InscricaoPrestador><SerieRPS>${esc(r.serie)}</SerieRPS><NumeroRPS>${r.numero}</NumeroRPS></ChaveRPS><TipoRPS>RPS</TipoRPS><DataEmissao>${r.dataEmissao}</DataEmissao><StatusRPS>N</StatusRPS><TributacaoRPS>T</TributacaoRPS><ValorDeducoes>0.00</ValorDeducoes><ValorPIS>${v(r.retencoes.pis)}</ValorPIS><ValorCOFINS>${v(r.retencoes.cofins)}</ValorCOFINS><ValorINSS>0.00</ValorINSS><ValorIR>0.00</ValorIR><ValorCSLL>${v(r.retencoes.csll)}</ValorCSLL><CodigoServico>${r.codigoServico}</CodigoServico><AliquotaServicos>${r.aliquota}</AliquotaServicos><ISSRetido>${r.issRetido ? "true" : "false"}</ISSRetido><CPFCNPJTomador>${tagDoc}</CPFCNPJTomador>${r.tomador.nome && doc ? `<RazaoSocialTomador>${esc(r.tomador.nome)}</RazaoSocialTomador>` : ""}<Discriminacao>${esc(r.discriminacao)}</Discriminacao><ValorFinalCobrado>${v(r.valor)}</ValorFinalCobrado><ValorIPI>0.00</ValorIPI><ExigibilidadeSuspensa>0</ExigibilidadeSuspensa><NBS>${r.nbs}</NBS><cLocPrestacao>${r.cLocPrestacao}</cLocPrestacao><IBSCBS><finNFSe>0</finNFSe><indFinal>${r.indFinal}</indFinal><cIndOp>${r.cIndOp}</cIndOp><indDest>0</indDest><valores><trib><gIBSCBS><cClassTrib>${r.cClassTrib}</cClassTrib></gIBSCBS></trib></valores></IBSCBS></RPS>`;
+  return `<RPS xmlns=""><Assinatura>${assinatura}</Assinatura><ChaveRPS><InscricaoPrestador>${apenasDigitos(r.inscricaoMunicipal)}</InscricaoPrestador><SerieRPS>${esc(r.serie)}</SerieRPS><NumeroRPS>${r.numero}</NumeroRPS></ChaveRPS><TipoRPS>RPS</TipoRPS><DataEmissao>${r.dataEmissao}</DataEmissao><StatusRPS>N</StatusRPS><TributacaoRPS>T</TributacaoRPS><ValorDeducoes>0.00</ValorDeducoes><ValorPIS>${v(r.retencoes.pis)}</ValorPIS><ValorCOFINS>${v(r.retencoes.cofins)}</ValorCOFINS><ValorINSS>0.00</ValorINSS><ValorIR>0.00</ValorIR><ValorCSLL>${v(r.retencoes.csll)}</ValorCSLL><CodigoServico>${r.codigoServico}</CodigoServico><AliquotaServicos>${r.aliquota}</AliquotaServicos><ISSRetido>${r.issRetido ? "true" : "false"}</ISSRetido><CPFCNPJTomador>${tagDoc}</CPFCNPJTomador>${r.tomador.nome && doc ? `<RazaoSocialTomador>${esc(r.tomador.nome)}</RazaoSocialTomador>` : ""}<Discriminacao>${esc(r.discriminacao)}</Discriminacao><RetencaoPisCofins>${r.tipoRetencao}</RetencaoPisCofins><ValorFinalCobrado>${v(r.valor)}</ValorFinalCobrado><ValorIPI>0.00</ValorIPI><ExigibilidadeSuspensa>0</ExigibilidadeSuspensa><NBS>${r.nbs}</NBS><cLocPrestacao>${r.cLocPrestacao}</cLocPrestacao><IBSCBS><finNFSe>0</finNFSe><indFinal>${r.indFinal}</indFinal><cIndOp>${r.cIndOp}</cIndOp><indDest>0</indDest><valores><trib><gIBSCBS><cClassTrib>${r.cClassTrib}</cClassTrib></gIBSCBS></trib></valores></IBSCBS></RPS>`;
 }
 
 export function montarPedidoEnvio(cnpj: string, dataEmissao: string, xmlRps: string): string {

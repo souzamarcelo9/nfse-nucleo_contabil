@@ -73,7 +73,7 @@ export async function emitirNotaPaulistana(p: { escritorioId: string; empresaId:
   const dados: DadosRps = {
     inscricaoMunicipal: empresa.inscricaoMunicipal || "", serie: SERIE_RPS, numero: rps.numero, dataEmissao: agoraSaoPaulo().data,
     issRetido: v.issRetido, valor: v.valor, codigoServico: v.codigoServico, aliquota: Number((v.aliquota / 100).toFixed(4)),
-    tomador: { cpfCnpj: v.doc, nome: v.nome }, discriminacao: v.disc, retencoes: calcularRetencoes(v.valor, v.tipoRetencao),
+    tomador: { cpfCnpj: v.doc, nome: v.nome }, discriminacao: v.disc, retencoes: calcularRetencoes(v.valor, v.tipoRetencao), tipoRetencao: v.tipoRetencao,
     nbs: v.nbs, cLocPrestacao: empresa.codigoMunicipio || COD_SP, cClassTrib: v.cClassTrib, cIndOp: v.cIndOp, indFinal: v.doc.length === 14 ? 0 : 1,
   };
   const r = await emitirRps({ cnpj: empresa.cnpj, rps: dados, cred, ambiente });

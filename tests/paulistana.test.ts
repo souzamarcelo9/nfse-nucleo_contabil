@@ -12,7 +12,7 @@ const { keyPem, certPem } = certificadoDeTeste();
 const cred = { keyPem, certPem };
 const rps: DadosRps = {
   inscricaoMunicipal: "12345678", serie: "NUCLE", numero: 5, dataEmissao: "2026-12-04", issRetido: false, valor: 200, codigoServico: "04030", aliquota: 0.02,
-  tomador: { cpfCnpj: "21407072811", nome: "Mario Acca" }, discriminacao: "Consulta", retencoes: { pis: 0, cofins: 0, csll: 0 },
+  tomador: { cpfCnpj: "21407072811", nome: "Mario Acca" }, discriminacao: "Consulta", retencoes: { pis: 0, cofins: 0, csll: 0 }, tipoRetencao: "0",
   nbs: "123012100", cLocPrestacao: "3550308", cClassTrib: "200029", cIndOp: "030101", indFinal: 1,
 };
 const soap = (xml: string) => `<soap:Envelope><soap:Body><R><RetornoXML>${xml.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</RetornoXML></R></soap:Body></soap:Envelope>`;
@@ -32,10 +32,13 @@ test("retenções: tipos 0/3/4/8/9 calculam PIS 0,65%, COFINS 3%, CSLL 1%", () =
 
 test("RPS: tomador PF/PJ/não identificado e valores retidos", () => {
   assert.match(montarXmlRps(rps, "SIG"), /<CPF>21407072811<\/CPF>.*<RazaoSocialTomador>Mario Acca/);
-  const pj = montarXmlRps({ ...rps, tomador: { cpfCnpj: "36542025000164", nome: "Brq" }, retencoes: calcularRetencoes(200, "3"), indFinal: 0 }, "SIG");
+  const pj = montarXmlRps({ ...rps, tomador: { cpfCnpj: "36542025000164", nome: "Brq" }, retencoes: calcularRetencoes(200, "3"), tipoRetencao: "3", indFinal: 0 }, "SIG");
   assert.match(pj, /<CNPJ>36542025000164<\/CNPJ>/);
   assert.match(pj, /<ValorPIS>1\.30<\/ValorPIS><ValorCOFINS>6\.00<\/ValorCOFINS><ValorINSS>0\.00<\/ValorINSS><ValorIR>0\.00<\/ValorIR><ValorCSLL>2\.00<\/ValorCSLL>/);
   assert.match(pj, /<indFinal>0<\/indFinal>/);
+  // RetencaoPisCofins fica depois da Discriminacao e antes do ValorFinalCobrado (ordem do XSD v02-5)
+  assert.match(pj, /<\/Discriminacao><RetencaoPisCofins>3<\/RetencaoPisCofins><ValorFinalCobrado>/);
+  assert.match(montarXmlRps(rps, "SIG"), /<\/Discriminacao><RetencaoPisCofins>0<\/RetencaoPisCofins><ValorFinalCobrado>/);
   const sem = montarXmlRps({ ...rps, tomador: { cpfCnpj: "", nome: "" } }, "SIG");
   assert.match(sem, /<NaoNIF>0<\/NaoNIF>/); assert.ok(!sem.includes("RazaoSocialTomador"));
   assert.match(montarXmlRps(rps, "SIG"), /<cClassTrib>200029<\/cClassTrib>.*<\/IBSCBS><\/RPS>$/);

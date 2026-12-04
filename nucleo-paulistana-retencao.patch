@@ -1,0 +1,73 @@
+diff --git a/src/lib/nfse/providers/paulistana/xml.ts b/src/lib/nfse/providers/paulistana/xml.ts
+index c19d3f9..3438c78 100644
+--- a/src/lib/nfse/providers/paulistana/xml.ts
++++ b/src/lib/nfse/providers/paulistana/xml.ts
+@@ -9,7 +9,9 @@
+  *  - Assinatura do RPS v2: cadeia de posições fixas (IM com 12 dígitos) assinada com RSA-SHA1.
+  *  - O pedido inteiro leva XMLDSig enveloped (RSA-SHA1, C14N, URI=""), sem atributo Id na raiz.
+  *  - Versao fica só no Cabecalho; Cabecalho e RPS resetam o namespace (xmlns="").
+- *  - ValorPIS/COFINS/INSS/IR/CSLL são obrigatórios no layout 2 (zerados quando não há retenção).
++ *  - ValorPIS/COFINS/INSS/IR/CSLL são obrigatórios no layout 2 (zerados quando não há retenção) e valem como
++ *    valor da RETENÇÃO. RetencaoPisCofins (opcional no XSD v02-5, logo antes de ValorFinalCobrado) diz quais foram retidos.
++ *  - O XML gerado aqui foi validado contra TiposNFe_v02.xsd / PedidoEnvioLoteRPS_v02.xsd (schemas-reformatributaria-v02-5).
+  *  - Cancelamento: assinatura de 20 posições (IM 8 + número da NFS-e 12) + XMLDSig do pedido.
+  */
+ import crypto from "node:crypto";
+@@ -39,6 +41,7 @@ export interface DadosRps {
+   tomador: { cpfCnpj: string; nome: string };
+   discriminacao: string;
+   retencoes: { pis: number; cofins: number; csll: number };
++  tipoRetencao: string; // RetencaoPisCofins: 0, 3–9 (as mesmas opções da tela da Prefeitura)
+   nbs: string;
+   cLocPrestacao: string;
+   cClassTrib: string;
+@@ -73,7 +76,7 @@ export function montarXmlRps(r: DadosRps, assinatura: string): string {
+   const doc = apenasDigitos(r.tomador.cpfCnpj);
+   const tagDoc = !doc ? `<NaoNIF>0</NaoNIF>` : doc.length === 11 ? `<CPF>${doc}</CPF>` : `<CNPJ>${doc}</CNPJ>`;
+   const v = (n: number) => n.toFixed(2);
+-  return `<RPS xmlns=""><Assinatura>${assinatura}</Assinatura><ChaveRPS><InscricaoPrestador>${apenasDigitos(r.inscricaoMunicipal)}</InscricaoPrestador><SerieRPS>${esc(r.serie)}</SerieRPS><NumeroRPS>${r.numero}</NumeroRPS></ChaveRPS><TipoRPS>RPS</TipoRPS><DataEmissao>${r.dataEmissao}</DataEmissao><StatusRPS>N</StatusRPS><TributacaoRPS>T</TributacaoRPS><ValorDeducoes>0.00</ValorDeducoes><ValorPIS>${v(r.retencoes.pis)}</ValorPIS><ValorCOFINS>${v(r.retencoes.cofins)}</ValorCOFINS><ValorINSS>0.00</ValorINSS><ValorIR>0.00</ValorIR><ValorCSLL>${v(r.retencoes.csll)}</ValorCSLL><CodigoServico>${r.codigoServico}</CodigoServico><AliquotaServicos>${r.aliquota}</AliquotaServicos><ISSRetido>${r.issRetido ? "true" : "false"}</ISSRetido><CPFCNPJTomador>${tagDoc}</CPFCNPJTomador>${r.tomador.nome && doc ? `<RazaoSocialTomador>${esc(r.tomador.nome)}</RazaoSocialTomador>` : ""}<Discriminacao>${esc(r.discriminacao)}</Discriminacao><ValorFinalCobrado>${v(r.valor)}</ValorFinalCobrado><ValorIPI>0.00</ValorIPI><ExigibilidadeSuspensa>0</ExigibilidadeSuspensa><NBS>${r.nbs}</NBS><cLocPrestacao>${r.cLocPrestacao}</cLocPrestacao><IBSCBS><finNFSe>0</finNFSe><indFinal>${r.indFinal}</indFinal><cIndOp>${r.cIndOp}</cIndOp><indDest>0</indDest><valores><trib><gIBSCBS><cClassTrib>${r.cClassTrib}</cClassTrib></gIBSCBS></trib></valores></IBSCBS></RPS>`;
++  return `<RPS xmlns=""><Assinatura>${assinatura}</Assinatura><ChaveRPS><InscricaoPrestador>${apenasDigitos(r.inscricaoMunicipal)}</InscricaoPrestador><SerieRPS>${esc(r.serie)}</SerieRPS><NumeroRPS>${r.numero}</NumeroRPS></ChaveRPS><TipoRPS>RPS</TipoRPS><DataEmissao>${r.dataEmissao}</DataEmissao><StatusRPS>N</StatusRPS><TributacaoRPS>T</TributacaoRPS><ValorDeducoes>0.00</ValorDeducoes><ValorPIS>${v(r.retencoes.pis)}</ValorPIS><ValorCOFINS>${v(r.retencoes.cofins)}</ValorCOFINS><ValorINSS>0.00</ValorINSS><ValorIR>0.00</ValorIR><ValorCSLL>${v(r.retencoes.csll)}</ValorCSLL><CodigoServico>${r.codigoServico}</CodigoServico><AliquotaServicos>${r.aliquota}</AliquotaServicos><ISSRetido>${r.issRetido ? "true" : "false"}</ISSRetido><CPFCNPJTomador>${tagDoc}</CPFCNPJTomador>${r.tomador.nome && doc ? `<RazaoSocialTomador>${esc(r.tomador.nome)}</RazaoSocialTomador>` : ""}<Discriminacao>${esc(r.discriminacao)}</Discriminacao><RetencaoPisCofins>${r.tipoRetencao}</RetencaoPisCofins><ValorFinalCobrado>${v(r.valor)}</ValorFinalCobrado><ValorIPI>0.00</ValorIPI><ExigibilidadeSuspensa>0</ExigibilidadeSuspensa><NBS>${r.nbs}</NBS><cLocPrestacao>${r.cLocPrestacao}</cLocPrestacao><IBSCBS><finNFSe>0</finNFSe><indFinal>${r.indFinal}</indFinal><cIndOp>${r.cIndOp}</cIndOp><indDest>0</indDest><valores><trib><gIBSCBS><cClassTrib>${r.cClassTrib}</cClassTrib></gIBSCBS></trib></valores></IBSCBS></RPS>`;
+ }
+ 
+ export function montarPedidoEnvio(cnpj: string, dataEmissao: string, xmlRps: string): string {
+diff --git a/src/server/emissao-paulistana.ts b/src/server/emissao-paulistana.ts
+index 54fc7e7..4ad9d16 100644
+--- a/src/server/emissao-paulistana.ts
++++ b/src/server/emissao-paulistana.ts
+@@ -73,7 +73,7 @@ export async function emitirNotaPaulistana(p: { escritorioId: string; empresaId:
+   const dados: DadosRps = {
+     inscricaoMunicipal: empresa.inscricaoMunicipal || "", serie: SERIE_RPS, numero: rps.numero, dataEmissao: agoraSaoPaulo().data,
+     issRetido: v.issRetido, valor: v.valor, codigoServico: v.codigoServico, aliquota: Number((v.aliquota / 100).toFixed(4)),
+-    tomador: { cpfCnpj: v.doc, nome: v.nome }, discriminacao: v.disc, retencoes: calcularRetencoes(v.valor, v.tipoRetencao),
++    tomador: { cpfCnpj: v.doc, nome: v.nome }, discriminacao: v.disc, retencoes: calcularRetencoes(v.valor, v.tipoRetencao), tipoRetencao: v.tipoRetencao,
+     nbs: v.nbs, cLocPrestacao: empresa.codigoMunicipio || COD_SP, cClassTrib: v.cClassTrib, cIndOp: v.cIndOp, indFinal: v.doc.length === 14 ? 0 : 1,
+   };
+   const r = await emitirRps({ cnpj: empresa.cnpj, rps: dados, cred, ambiente });
+diff --git a/tests/paulistana.test.ts b/tests/paulistana.test.ts
+index 786f324..003ef9c 100644
+--- a/tests/paulistana.test.ts
++++ b/tests/paulistana.test.ts
+@@ -12,7 +12,7 @@ const { keyPem, certPem } = certificadoDeTeste();
+ const cred = { keyPem, certPem };
+ const rps: DadosRps = {
+   inscricaoMunicipal: "12345678", serie: "NUCLE", numero: 5, dataEmissao: "2026-12-04", issRetido: false, valor: 200, codigoServico: "04030", aliquota: 0.02,
+-  tomador: { cpfCnpj: "21407072811", nome: "Mario Acca" }, discriminacao: "Consulta", retencoes: { pis: 0, cofins: 0, csll: 0 },
++  tomador: { cpfCnpj: "21407072811", nome: "Mario Acca" }, discriminacao: "Consulta", retencoes: { pis: 0, cofins: 0, csll: 0 }, tipoRetencao: "0",
+   nbs: "123012100", cLocPrestacao: "3550308", cClassTrib: "200029", cIndOp: "030101", indFinal: 1,
+ };
+ const soap = (xml: string) => `<soap:Envelope><soap:Body><R><RetornoXML>${xml.replace(/</g, "&lt;").replace(/>/g, "&gt;")}</RetornoXML></R></soap:Body></soap:Envelope>`;
+@@ -32,10 +32,13 @@ test("retenções: tipos 0/3/4/8/9 calculam PIS 0,65%, COFINS 3%, CSLL 1%", () =
+ 
+ test("RPS: tomador PF/PJ/não identificado e valores retidos", () => {
+   assert.match(montarXmlRps(rps, "SIG"), /<CPF>21407072811<\/CPF>.*<RazaoSocialTomador>Mario Acca/);
+-  const pj = montarXmlRps({ ...rps, tomador: { cpfCnpj: "36542025000164", nome: "Brq" }, retencoes: calcularRetencoes(200, "3"), indFinal: 0 }, "SIG");
++  const pj = montarXmlRps({ ...rps, tomador: { cpfCnpj: "36542025000164", nome: "Brq" }, retencoes: calcularRetencoes(200, "3"), tipoRetencao: "3", indFinal: 0 }, "SIG");
+   assert.match(pj, /<CNPJ>36542025000164<\/CNPJ>/);
+   assert.match(pj, /<ValorPIS>1\.30<\/ValorPIS><ValorCOFINS>6\.00<\/ValorCOFINS><ValorINSS>0\.00<\/ValorINSS><ValorIR>0\.00<\/ValorIR><ValorCSLL>2\.00<\/ValorCSLL>/);
+   assert.match(pj, /<indFinal>0<\/indFinal>/);
++  // RetencaoPisCofins fica depois da Discriminacao e antes do ValorFinalCobrado (ordem do XSD v02-5)
++  assert.match(pj, /<\/Discriminacao><RetencaoPisCofins>3<\/RetencaoPisCofins><ValorFinalCobrado>/);
++  assert.match(montarXmlRps(rps, "SIG"), /<\/Discriminacao><RetencaoPisCofins>0<\/RetencaoPisCofins><ValorFinalCobrado>/);
+   const sem = montarXmlRps({ ...rps, tomador: { cpfCnpj: "", nome: "" } }, "SIG");
+   assert.match(sem, /<NaoNIF>0<\/NaoNIF>/); assert.ok(!sem.includes("RazaoSocialTomador"));
+   assert.match(montarXmlRps(rps, "SIG"), /<cClassTrib>200029<\/cClassTrib>.*<\/IBSCBS><\/RPS>$/);
