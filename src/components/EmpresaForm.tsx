@@ -68,9 +68,13 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
         <h2 className="font-semibold text-brand-900">Configuração fiscal</h2>
         <div className="grid sm:grid-cols-3 gap-4">
           <Campo rotulo="Município emissor"><select className="input" value={d.codigoMunicipio} onChange={(e) => set("codigoMunicipio", e.target.value)}><option value="3550308">São Paulo/SP</option></select></Campo>
-          <Campo rotulo="Regime tributário"><select className="input" value={d.regime} onChange={(e) => set("regime", e.target.value)}><option value="simples_me_epp">Simples Nacional — ME/EPP</option></select></Campo>
+          <Campo rotulo="Regime tributário"><select className="input" value={d.regime} onChange={(e) => set("regime", e.target.value)}><option value="simples_me_epp">Simples Nacional — ME/EPP</option><option value="nao_optante">Lucro Presumido / Lucro Real</option></select></Campo>
+          {d.regime === "simples_me_epp" ? (<>
           <Campo rotulo="Apuração do Simples (regApTribSN)"><select className="input" value={d.regApTribSN} onChange={(e) => set("regApTribSN", Number(e.target.value))}><option value={1}>1 — Tributos federais e municipal pelo SN</option><option value={2}>2 — ISSQN fora do SN</option><option value={3}>3 — Tributos fora do SN</option></select></Campo>
           <Campo rotulo="Alíquota efetiva aproximada (%)" dica="Informativo (Lei 12.741). Confirme com a contabilidade."><input className="input" inputMode="decimal" value={String(d.pTotTribSN ?? "")} onChange={(e) => set("pTotTribSN", e.target.value.replace(",", "."))} /></Campo>
+          </>) : (
+            <Campo rotulo="Alíquota do ISS (%) — opcional" dica="Deixe em branco: em São Paulo a Sefin aplica a alíquota do município. Só preencha se der o erro E0619."><input className="input" inputMode="decimal" value={String(d.aliquotaIss || "")} onChange={(e) => set("aliquotaIss", e.target.value.replace(",", "."))} /></Campo>
+          )}
           <Campo rotulo="Serviço padrão" dica={servPadrao ? `${formatarCodigoServico(servPadrao.c)} — ${servPadrao.d.slice(0, 70)}` : "Código nacional de 6 dígitos"}><input className="input" inputMode="numeric" maxLength={6} value={d.cTribNacPadrao || ""} onChange={(e) => set("cTribNacPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
           <Campo rotulo="Código complementar municipal padrão" dica="São Paulo exige. 001 = genérico (tomador pessoa jurídica)."><input className="input" inputMode="numeric" maxLength={3} value={d.cTribMunPadrao || ""} onChange={(e) => set("cTribMunPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
         </div>

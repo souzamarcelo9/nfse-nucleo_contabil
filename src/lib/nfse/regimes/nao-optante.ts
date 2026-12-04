@@ -1,0 +1,34 @@
+/**
+ * Regime: NÃO optante pelo Simples Nacional — Lucro Presumido ou Lucro Real (opSimpNac = 1).
+ *
+ * Regras do Anexo I respeitadas aqui:
+ *  - regApTribSN NÃO existe para não optante (só com opSimpNac = 3).
+ *  - totTrib é obrigatório: pTotTribSN é exclusivo do Simples (E0713), então vai
+ *    indTotTrib = 0 (não informar o total aproximado de tributos).
+ *  - pAliq: PROIBIDO quando o município de incidência está "ATIVO" no Sistema Nacional (E0617)
+ *    e OBRIGATÓRIO quando não está (E0619). Por isso só é enviado se a empresa tiver
+ *    `aliquotaIss` preenchida; em branco, a Sefin aplica a alíquota parametrizada pelo município.
+ *  - regEspTrib = 0 (sem regime especial). Retenções federais (PIS/COFINS/CSLL/IRRF/CP) ainda não
+ *    são informadas — o valor líquido da nota considera só o ISS.
+ */
+import { dec2 } from "../util";
+import type { Empresa } from "../types";
+import type { BlocosRegime } from "./simples-me-epp";
+
+export function blocosNaoOptante(empresa: Pick<Empresa, "aliquotaIss">, issRetido: boolean): BlocosRegime {
+  const aliq = empresa.aliquotaIss == null || Number(empresa.aliquotaIss) === 0 ? null : Number(empresa.aliquotaIss); // vazio/0 = não enviar
+  if (aliq !== null && !(aliq > 0 && aliq <= 5)) throw new Error("Alíquota do ISS inválida: use um valor entre 0,01 e 5,00 (%).");
+  return {
+    regTrib: `<regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib>`,
+    trib: `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${issRetido ? 2 : 1}</tpRetISSQN>${aliq !== null ? `<pAliq>${dec2(aliq)}</pAliq>` : ""}</tribMun><totTrib><indTotTrib>0</indTotTrib></totTrib></trib>`,
+  };
+}
+
+/** Normaliza a alíquota digitada no cadastro: vazio → 0 (= não enviar); senão 0,01 a 5,00. Lança Error se inválida. */
+export function normalizarAliquotaIss(bruto: unknown): number {
+  const t = String(bruto ?? "").replace(",", ".").trim();
+  if (t === "") return 0;
+  const v = Number(t);
+  if (!(v > 0 && v <= 5)) throw new Error("A alíquota do ISS deve ficar entre 0,01% e 5,00%, ou em branco para usar a do município.");
+  return Math.round(v * 100) / 100;
+}

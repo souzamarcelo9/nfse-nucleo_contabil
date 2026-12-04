@@ -1,0 +1,187 @@
+diff --git a/src/components/EmpresaForm.tsx b/src/components/EmpresaForm.tsx
+index 11acd51..abeb8e6 100644
+--- a/src/components/EmpresaForm.tsx
++++ b/src/components/EmpresaForm.tsx
+@@ -68,9 +68,13 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
+         <h2 className="font-semibold text-brand-900">Configuração fiscal</h2>
+         <div className="grid sm:grid-cols-3 gap-4">
+           <Campo rotulo="Município emissor"><select className="input" value={d.codigoMunicipio} onChange={(e) => set("codigoMunicipio", e.target.value)}><option value="3550308">São Paulo/SP</option></select></Campo>
+-          <Campo rotulo="Regime tributário"><select className="input" value={d.regime} onChange={(e) => set("regime", e.target.value)}><option value="simples_me_epp">Simples Nacional — ME/EPP</option></select></Campo>
++          <Campo rotulo="Regime tributário"><select className="input" value={d.regime} onChange={(e) => set("regime", e.target.value)}><option value="simples_me_epp">Simples Nacional — ME/EPP</option><option value="nao_optante">Lucro Presumido / Lucro Real</option></select></Campo>
++          {d.regime === "simples_me_epp" ? (<>
+           <Campo rotulo="Apuração do Simples (regApTribSN)"><select className="input" value={d.regApTribSN} onChange={(e) => set("regApTribSN", Number(e.target.value))}><option value={1}>1 — Tributos federais e municipal pelo SN</option><option value={2}>2 — ISSQN fora do SN</option><option value={3}>3 — Tributos fora do SN</option></select></Campo>
+           <Campo rotulo="Alíquota efetiva aproximada (%)" dica="Informativo (Lei 12.741). Confirme com a contabilidade."><input className="input" inputMode="decimal" value={String(d.pTotTribSN ?? "")} onChange={(e) => set("pTotTribSN", e.target.value.replace(",", "."))} /></Campo>
++          </>) : (
++            <Campo rotulo="Alíquota do ISS (%) — opcional" dica="Deixe em branco: em São Paulo a Sefin aplica a alíquota do município. Só preencha se der o erro E0619."><input className="input" inputMode="decimal" value={String(d.aliquotaIss || "")} onChange={(e) => set("aliquotaIss", e.target.value.replace(",", "."))} /></Campo>
++          )}
+           <Campo rotulo="Serviço padrão" dica={servPadrao ? `${formatarCodigoServico(servPadrao.c)} — ${servPadrao.d.slice(0, 70)}` : "Código nacional de 6 dígitos"}><input className="input" inputMode="numeric" maxLength={6} value={d.cTribNacPadrao || ""} onChange={(e) => set("cTribNacPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
+           <Campo rotulo="Código complementar municipal padrão" dica="São Paulo exige. 001 = genérico (tomador pessoa jurídica)."><input className="input" inputMode="numeric" maxLength={3} value={d.cTribMunPadrao || ""} onChange={(e) => set("cTribMunPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
+         </div>
+diff --git a/src/lib/nfse/providers/nacional/erros.ts b/src/lib/nfse/providers/nacional/erros.ts
+index b73fb43..2fbcab5 100644
+--- a/src/lib/nfse/providers/nacional/erros.ts
++++ b/src/lib/nfse/providers/nacional/erros.ts
+@@ -50,6 +50,9 @@ export const DICAS_ERROS: Record<string, string> = {
+   E0312: "O município não administra este código de tributação nacional nesta competência. Confira o serviço e o código complementar municipal da empresa.",
+   E0314: "O código complementar municipal não existe para este serviço. Escolha um dos códigos listados para o serviço (ex.: 001).",
+   E0120: "O município não exige inscrição municipal para este contribuinte no Sistema Nacional — o sistema reenvia sem ela automaticamente.",
++  E0617: "Este município está ativo no Sistema Nacional e define a alíquota do ISS sozinho: deixe o campo \"Alíquota do ISS\" em branco no cadastro da empresa.",
++  E0619: "Para este prestador o município não define a alíquota: informe a alíquota do ISS (%) no cadastro da empresa (confirme com o contador).",
++  E0713: "O percentual aproximado do Simples só vale para optantes. Confira se o regime da empresa está correto no cadastro.",
+   E0116: "O município exige a inscrição municipal do prestador. Preencha-a no cadastro da empresa.",
+   E0822: "O cancelamento está fora do prazo permitido pelo município.",
+   E0823: "O cancelamento excede o valor permitido pelo município.",
+diff --git a/src/lib/nfse/regimes/index.ts b/src/lib/nfse/regimes/index.ts
+index ba481d0..9206e27 100644
+--- a/src/lib/nfse/regimes/index.ts
++++ b/src/lib/nfse/regimes/index.ts
+@@ -1,5 +1,6 @@
+ import type { Empresa, RegimeId } from "../types";
+ import { blocosSimplesMeEpp, type BlocosRegime } from "./simples-me-epp";
++import { blocosNaoOptante } from "./nao-optante";
+ 
+ type Construtor = (empresa: Empresa, issRetido: boolean) => BlocosRegime;
+ 
+@@ -8,6 +9,10 @@ export const REGIMES: Record<RegimeId, { rotulo: string; construir: Construtor }
+     rotulo: "Simples Nacional — ME/EPP",
+     construir: (e, retido) => blocosSimplesMeEpp(e, retido),
+   },
++  nao_optante: {
++    rotulo: "Lucro Presumido / Lucro Real (não optante do Simples)",
++    construir: (e, retido) => blocosNaoOptante(e, retido),
++  },
+ };
+ 
+ export function blocosDoRegime(empresa: Empresa, issRetido: boolean): BlocosRegime {
+diff --git a/src/lib/nfse/regimes/nao-optante.ts b/src/lib/nfse/regimes/nao-optante.ts
+new file mode 100644
+index 0000000..c52a7a0
+--- /dev/null
++++ b/src/lib/nfse/regimes/nao-optante.ts
+@@ -0,0 +1,34 @@
++/**
++ * Regime: NÃO optante pelo Simples Nacional — Lucro Presumido ou Lucro Real (opSimpNac = 1).
++ *
++ * Regras do Anexo I respeitadas aqui:
++ *  - regApTribSN NÃO existe para não optante (só com opSimpNac = 3).
++ *  - totTrib é obrigatório: pTotTribSN é exclusivo do Simples (E0713), então vai
++ *    indTotTrib = 0 (não informar o total aproximado de tributos).
++ *  - pAliq: PROIBIDO quando o município de incidência está "ATIVO" no Sistema Nacional (E0617)
++ *    e OBRIGATÓRIO quando não está (E0619). Por isso só é enviado se a empresa tiver
++ *    `aliquotaIss` preenchida; em branco, a Sefin aplica a alíquota parametrizada pelo município.
++ *  - regEspTrib = 0 (sem regime especial). Retenções federais (PIS/COFINS/CSLL/IRRF/CP) ainda não
++ *    são informadas — o valor líquido da nota considera só o ISS.
++ */
++import { dec2 } from "../util";
++import type { Empresa } from "../types";
++import type { BlocosRegime } from "./simples-me-epp";
++
++export function blocosNaoOptante(empresa: Pick<Empresa, "aliquotaIss">, issRetido: boolean): BlocosRegime {
++  const aliq = empresa.aliquotaIss == null || Number(empresa.aliquotaIss) === 0 ? null : Number(empresa.aliquotaIss); // vazio/0 = não enviar
++  if (aliq !== null && !(aliq > 0 && aliq <= 5)) throw new Error("Alíquota do ISS inválida: use um valor entre 0,01 e 5,00 (%).");
++  return {
++    regTrib: `<regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib>`,
++    trib: `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${issRetido ? 2 : 1}</tpRetISSQN>${aliq !== null ? `<pAliq>${dec2(aliq)}</pAliq>` : ""}</tribMun><totTrib><indTotTrib>0</indTotTrib></totTrib></trib>`,
++  };
++}
++
++/** Normaliza a alíquota digitada no cadastro: vazio → 0 (= não enviar); senão 0,01 a 5,00. Lança Error se inválida. */
++export function normalizarAliquotaIss(bruto: unknown): number {
++  const t = String(bruto ?? "").replace(",", ".").trim();
++  if (t === "") return 0;
++  const v = Number(t);
++  if (!(v > 0 && v <= 5)) throw new Error("A alíquota do ISS deve ficar entre 0,01% e 5,00%, ou em branco para usar a do município.");
++  return Math.round(v * 100) / 100;
++}
+diff --git a/src/lib/nfse/types.ts b/src/lib/nfse/types.ts
+index 482f6b6..298a8e3 100644
+--- a/src/lib/nfse/types.ts
++++ b/src/lib/nfse/types.ts
+@@ -7,7 +7,7 @@ export const AMBIENTES: Record<Ambiente, { rotulo: string; curto: string; fiscal
+   producao: { rotulo: "Produção (validade fiscal)", curto: "Produção", fiscal: true },
+ };
+ 
+-export type RegimeId = "simples_me_epp";
++export type RegimeId = "simples_me_epp" | "nao_optante";
+ 
+ export interface Endereco {
+   cep?: string;
+@@ -50,6 +50,7 @@ export interface Empresa {
+   regime: RegimeId;
+   regApTribSN: number; // 1 = tudo apurado pelo Simples Nacional
+   pTotTribSN: number; // % aproximado de tributos (alíquota efetiva do Simples)
++  aliquotaIss?: number; // % do ISS — só para não optantes e só se o município não estiver ativo no Sistema Nacional (E0619)
+   ambiente: Ambiente;
+   serieDps?: string; // série da DPS (1–49999). Cada série tem numeração própria.
+   cTribNacPadrao?: string;
+diff --git a/src/server/empresas.ts b/src/server/empresas.ts
+index db679b4..e821812 100644
+--- a/src/server/empresas.ts
++++ b/src/server/empresas.ts
+@@ -3,6 +3,7 @@ import { ApiError } from "./http";
+ import { apenasDigitos, textoLivre, validarCnpj } from "@/lib/nfse/util";
+ import { MUNICIPIOS } from "@/lib/nfse/municipios";
+ import { REGIMES } from "@/lib/nfse/regimes";
++import { normalizarAliquotaIss } from "@/lib/nfse/regimes/nao-optante";
+ import { servicoPorCodigo } from "@/lib/nfse/servicos";
+ import type { Empresa, RegimeId, ServicoFavorito } from "@/lib/nfse/types";
+ 
+@@ -63,6 +64,9 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
+     if (!(v >= 0 && v < 100)) throw new ApiError(400, "O percentual aproximado de tributos deve estar entre 0 e 99,99.");
+     out.pTotTribSN = Math.round(v * 100) / 100;
+   } else if (!parcial) out.pTotTribSN = 6;
++  if (tem("aliquotaIss")) {
++    try { out.aliquotaIss = normalizarAliquotaIss(d.aliquotaIss); } catch (e: any) { throw new ApiError(400, e.message); }
++  }
+   if (tem("ambiente")) {
+     if (!["homologacao", "producao"].includes(d.ambiente)) throw new ApiError(400, "Ambiente inválido.");
+     out.ambiente = d.ambiente;
+diff --git a/tests/nao-optante.test.ts b/tests/nao-optante.test.ts
+new file mode 100644
+index 0000000..732cd09
+--- /dev/null
++++ b/tests/nao-optante.test.ts
+@@ -0,0 +1,43 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { EMPRESA } from "./helpers";
++import { montarDpsXml } from "../src/lib/nfse/layouts/dps-1.01";
++import { normalizarAliquotaIss } from "../src/lib/nfse/regimes/nao-optante";
++import type { Empresa } from "../src/lib/nfse/types";
++
++const base = {
++  ambiente: "producao" as const, dhEmi: "2026-12-04T10:00:00-03:00", dCompet: "2026-12-04",
++  nDPS: 5, incluirIM: false, cTribNac: "040101", cTribMun: "001", discriminacao: "Consulta médica", valor: 200, issRetido: false,
++  tomador: { cpfCnpj: "21407072811", nome: "Mario Acca" },
++};
++const LP: Empresa = { ...EMPRESA, regime: "nao_optante" };
++
++test("não optante: opSimpNac 1, sem regApTribSN/pTotTribSN/pAliq, com indTotTrib 0", () => {
++  const x = montarDpsXml({ ...base, empresa: LP });
++  assert.match(x, /<regTrib><opSimpNac>1<\/opSimpNac><regEspTrib>0<\/regEspTrib><\/regTrib>/);
++  assert.match(x, /<totTrib><indTotTrib>0<\/indTotTrib><\/totTrib>/);
++  assert.ok(!/regApTribSN|pTotTribSN|pAliq/.test(x));
++});
++
++test("não optante com alíquota informada: pAliq logo após tpRetISSQN (e retido = 2)", () => {
++  const x = montarDpsXml({ ...base, empresa: { ...LP, aliquotaIss: 2 }, issRetido: true });
++  assert.match(x, /<tribMun><tribISSQN>1<\/tribISSQN><tpRetISSQN>2<\/tpRetISSQN><pAliq>2\.00<\/pAliq><\/tribMun>/);
++});
++
++test("alíquota 0/vazia = não envia; fora de 0,01–5 é recusada", () => {
++  assert.ok(!montarDpsXml({ ...base, empresa: { ...LP, aliquotaIss: 0 } }).includes("pAliq"));
++  assert.throws(() => montarDpsXml({ ...base, empresa: { ...LP, aliquotaIss: 7 } }), /Alíquota do ISS inválida/);
++});
++
++test("Simples continua idêntico (opSimpNac 3, regApTribSN, pTotTribSN, sem indTotTrib)", () => {
++  const x = montarDpsXml({ ...base, empresa: EMPRESA });
++  assert.match(x, /<opSimpNac>3<\/opSimpNac><regApTribSN>1<\/regApTribSN>/);
++  assert.match(x, /<pTotTribSN>6\.00<\/pTotTribSN>/);
++  assert.ok(!/indTotTrib|pAliq/.test(x));
++});
++
++test("alíquota do cadastro: vírgula, vazio e limites", () => {
++  assert.equal(normalizarAliquotaIss("2,5"), 2.5);
++  assert.equal(normalizarAliquotaIss(""), 0);
++  assert.throws(() => normalizarAliquotaIss("9"), /entre 0,01% e 5,00%/);
++});

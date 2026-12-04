@@ -7,7 +7,7 @@ export const AMBIENTES: Record<Ambiente, { rotulo: string; curto: string; fiscal
   producao: { rotulo: "Produção (validade fiscal)", curto: "Produção", fiscal: true },
 };
 
-export type RegimeId = "simples_me_epp";
+export type RegimeId = "simples_me_epp" | "nao_optante";
 
 export interface Endereco {
   cep?: string;
@@ -50,6 +50,7 @@ export interface Empresa {
   regime: RegimeId;
   regApTribSN: number; // 1 = tudo apurado pelo Simples Nacional
   pTotTribSN: number; // % aproximado de tributos (alíquota efetiva do Simples)
+  aliquotaIss?: number; // % do ISS — só para não optantes e só se o município não estiver ativo no Sistema Nacional (E0619)
   ambiente: Ambiente;
   serieDps?: string; // série da DPS (1–49999). Cada série tem numeração própria.
   cTribNacPadrao?: string;

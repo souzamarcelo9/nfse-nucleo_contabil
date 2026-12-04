@@ -3,6 +3,7 @@ import { ApiError } from "./http";
 import { apenasDigitos, textoLivre, validarCnpj } from "@/lib/nfse/util";
 import { MUNICIPIOS } from "@/lib/nfse/municipios";
 import { REGIMES } from "@/lib/nfse/regimes";
+import { normalizarAliquotaIss } from "@/lib/nfse/regimes/nao-optante";
 import { servicoPorCodigo } from "@/lib/nfse/servicos";
 import type { Empresa, RegimeId, ServicoFavorito } from "@/lib/nfse/types";
 
@@ -63,6 +64,9 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
     if (!(v >= 0 && v < 100)) throw new ApiError(400, "O percentual aproximado de tributos deve estar entre 0 e 99,99.");
     out.pTotTribSN = Math.round(v * 100) / 100;
   } else if (!parcial) out.pTotTribSN = 6;
+  if (tem("aliquotaIss")) {
+    try { out.aliquotaIss = normalizarAliquotaIss(d.aliquotaIss); } catch (e: any) { throw new ApiError(400, e.message); }
+  }
   if (tem("ambiente")) {
     if (!["homologacao", "producao"].includes(d.ambiente)) throw new ApiError(400, "Ambiente inválido.");
     out.ambiente = d.ambiente;
