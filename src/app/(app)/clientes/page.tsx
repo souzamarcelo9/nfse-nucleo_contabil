@@ -9,9 +9,12 @@ import { db } from "@/lib/firebase/client";
 import { Alerta, Campo, Carregando, Modal, Titulo, Vazio } from "@/components/ui";
 import { mascaraCpfCnpj } from "@/lib/formatos";
 import { validarCpfCnpj } from "@/lib/nfse/util";
+import { EnderecoCampos } from "@/components/EnderecoCampos";
+import { ENDERECO_VAZIO, normalizarEndereco, normalizarInscricaoMunicipal } from "@/lib/nfse/tomador";
+import type { EnderecoTomador } from "@/lib/nfse/types";
 
-type Cliente = { id: string; nome: string; cpfCnpj: string; email?: string; telefone?: string; observacoes?: string };
-const vazio = { nome: "", cpfCnpj: "", email: "", telefone: "", observacoes: "" };
+type Cliente = { id: string; nome: string; cpfCnpj: string; email?: string; telefone?: string; observacoes?: string; inscricaoMunicipal?: string; endereco?: Partial<EnderecoTomador> };
+const vazio = { nome: "", cpfCnpj: "", email: "", telefone: "", observacoes: "", inscricaoMunicipal: "", endereco: { ...ENDERECO_VAZIO } };
 
 export default function Clientes() {
   const { escritorioId, podeEmitir, ehAdmin, user } = useApp();
@@ -21,15 +24,17 @@ export default function Clientes() {
 
   async function buscarCnpj() {
     const d = edit!.cpfCnpj.replace(/\D/g, ""); if (d.length !== 14) return;
-    try { const r = await api(`/api/consulta/cnpj?cnpj=${d}`); setEdit((x) => ({ ...x!, nome: r.razaoSocial || x!.nome, email: x!.email || r.email || "", telefone: x!.telefone || r.telefone || "" })); setErro(r.aviso || ""); } catch (e: any) { setErro(e.message); }
+    try { const r = await api(`/api/consulta/cnpj?cnpj=${d}`); setEdit((x) => ({ ...x!, nome: r.razaoSocial || x!.nome, email: x!.email || r.email || "", telefone: x!.telefone || r.telefone || "", endereco: Object.values(x!.endereco).some(Boolean) ? x!.endereco : { ...ENDERECO_VAZIO, ...r.endereco } })); setErro(r.aviso || ""); } catch (e: any) { setErro(e.message); }
   }
   async function salvar(e: React.FormEvent) {
     e.preventDefault(); setErro("");
     const d = edit!.cpfCnpj.replace(/\D/g, "");
     if (d && !validarCpfCnpj(d)) return setErro("CPF/CNPJ inválido.");
+    let endereco, inscricaoMunicipal;
+    try { endereco = normalizarEndereco(edit!.endereco); inscricaoMunicipal = normalizarInscricaoMunicipal(edit!.inscricaoMunicipal); } catch (err) { return setErro((err as Error).message); }
     setBusy(true);
     try {
-      const base = { nome: edit!.nome.trim(), cpfCnpj: d, email: edit!.email.trim(), telefone: edit!.telefone.replace(/\D/g, ""), observacoes: edit!.observacoes.trim(), atualizadoEm: serverTimestamp() };
+      const base = { nome: edit!.nome.trim(), cpfCnpj: d, email: edit!.email.trim(), telefone: edit!.telefone.replace(/\D/g, ""), observacoes: edit!.observacoes.trim(), inscricaoMunicipal, endereco: endereco ?? null, atualizadoEm: serverTimestamp() };
       if (edit!.id) await updateDoc(doc(db(), `escritorios/${escritorioId}/clientes/${edit!.id}`), base);
       else await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { ...base, empresaIds: [], criadoEm: serverTimestamp(), criadoPor: user?.uid });
       setEdit(null);
@@ -46,16 +51,18 @@ export default function Clientes() {
           <table className="w-full"><thead><tr><th className="th">Nome</th><th className="th">CPF/CNPJ</th><th className="th">E-mail</th><th className="th" /></tr></thead>
             <tbody>{lista.map((c) => (
               <tr key={c.id} className="hover:bg-ink-50">
-                <td className="td"><button className="font-semibold text-brand-800 hover:underline text-left" disabled={!podeEmitir} onClick={() => { setErro(""); setEdit({ nome: c.nome, cpfCnpj: c.cpfCnpj || "", email: c.email || "", telefone: c.telefone || "", observacoes: c.observacoes || "", id: c.id }); }}>{c.nome}</button></td>
+                <td className="td"><button className="font-semibold text-brand-800 hover:underline text-left" disabled={!podeEmitir} onClick={() => { setErro(""); setEdit({ nome: c.nome, cpfCnpj: c.cpfCnpj || "", email: c.email || "", telefone: c.telefone || "", observacoes: c.observacoes || "", inscricaoMunicipal: c.inscricaoMunicipal || "", endereco: { ...ENDERECO_VAZIO, ...(c.endereco || {}) }, id: c.id }); }}>{c.nome}</button></td>
                 <td className="td tabular-nums">{mascaraCpfCnpj(c.cpfCnpj || "")}</td><td className="td">{c.email}</td>
                 <td className="td text-right">{ehAdmin && <button aria-label="Excluir" className="p-1 text-rose-600" onClick={() => excluir(c)}><Trash2 size={15} /></button>}</td>
               </tr>))}</tbody></table>)}
       </div>
-      <Modal aberto={!!edit} onFechar={() => setEdit(null)} titulo={edit?.id ? "Editar cliente" : "Novo cliente"}>
+      <Modal aberto={!!edit} onFechar={() => setEdit(null)} titulo={edit?.id ? "Editar cliente" : "Novo cliente"} largura="max-w-2xl">
         {edit && <form onSubmit={salvar} className="space-y-4">
           <Campo rotulo="CPF / CNPJ"><input className="input" inputMode="numeric" value={mascaraCpfCnpj(edit.cpfCnpj)} onBlur={buscarCnpj} onChange={(e) => setEdit({ ...edit, cpfCnpj: e.target.value })} /></Campo>
           <Campo rotulo="Nome / razão social"><input className="input" required minLength={2} value={edit.nome} onChange={(e) => setEdit({ ...edit, nome: e.target.value })} /></Campo>
           <div className="grid grid-cols-2 gap-3"><Campo rotulo="E-mail"><input className="input" type="email" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></Campo><Campo rotulo="Telefone"><input className="input" value={edit.telefone} onChange={(e) => setEdit({ ...edit, telefone: e.target.value })} /></Campo></div>
+          <Campo rotulo="Inscrição municipal (CCM)" dica="Só para tomador estabelecido em São Paulo. Opcional."><input className="input" inputMode="numeric" maxLength={12} value={edit.inscricaoMunicipal} onChange={(e) => setEdit({ ...edit, inscricaoMunicipal: e.target.value.replace(/\D/g, "") })} /></Campo>
+          <div><span className="label">Endereço</span><EnderecoCampos valor={edit.endereco as EnderecoTomador} onChange={(endereco) => setEdit({ ...edit, endereco })} onErro={setErro} /></div>
           <Campo rotulo="Observações"><textarea className="input" rows={2} value={edit.observacoes} onChange={(e) => setEdit({ ...edit, observacoes: e.target.value })} /></Campo>
           {erro && <Alerta tom="erro">{erro}</Alerta>}
           <div className="flex justify-end gap-2"><button type="button" className="btn-ghost" onClick={() => setEdit(null)}>Cancelar</button><button className="btn-primary" disabled={busy}>Salvar</button></div>

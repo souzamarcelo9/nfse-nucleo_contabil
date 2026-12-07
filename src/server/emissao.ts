@@ -9,6 +9,7 @@ import { nfseConfereComEntrada } from "@/lib/nfse/xml/confere";
 import { normalizarErros } from "@/lib/nfse/providers/nacional/erros";
 import { idContador, serieDaEmpresa } from "@/lib/nfse/numeracao";
 import { montarIdDps } from "@/lib/nfse/layouts/dps-1.01";
+import { faltasEnderecoNacional, normalizarEndereco, normalizarInscricaoMunicipal } from "@/lib/nfse/tomador";
 import { municipioPorIbge } from "@/lib/nfse/municipios";
 import { servicoPorCodigo, restricaoServico } from "@/lib/nfse/servicos";
 import { apenasDigitos, textoLivre, validarCpfCnpj } from "@/lib/nfse/util";
@@ -38,9 +39,13 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
   const mun = apenasDigitos(e.cTribMun);
   if (mun && mun.length !== 3) throw new ApiError(400, "O código complementar municipal tem 3 dígitos.");
   const dCompet = e.dCompet && /^\d{4}-\d{2}-\d{2}$/.test(e.dCompet) ? e.dCompet : undefined;
+  let endereco, inscricaoMunicipal;
+  try { endereco = normalizarEndereco(e.tomador?.endereco); inscricaoMunicipal = normalizarInscricaoMunicipal(e.tomador?.inscricaoMunicipal); } catch (err) { throw new ApiError(400, (err as Error).message); }
+  const faltas = faltasEnderecoNacional(endereco);
+  if (faltas.length) throw new ApiError(400, `Endereço do tomador incompleto: informe ${faltas.join(", ")} (ou deixe o endereço em branco).`);
   return {
     chaveIdempotencia: e.chaveIdempotencia,
-    tomador: { cpfCnpj: doc, nome: textoLivre(e.tomador?.nome, 150), email: String(e.tomador?.email || "").trim().slice(0, 80), fone: apenasDigitos(e.tomador?.fone) },
+    tomador: { cpfCnpj: doc, nome: textoLivre(e.tomador?.nome, 150), email: String(e.tomador?.email || "").trim().slice(0, 80), fone: apenasDigitos(e.tomador?.fone), ...(inscricaoMunicipal ? { inscricaoMunicipal } : {}), ...(endereco ? { endereco } : {}) },
     cTribNac: serv.c, cTribMun: mun, discriminacao: disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true, dCompet,
   };
 }

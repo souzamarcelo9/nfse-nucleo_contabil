@@ -15,6 +15,9 @@ import { formatarCodigoServico, servicoPorCodigo, type ServicoNacional } from "@
 import { AMBIENTES } from "@/lib/nfse/types";
 import { DICAS_ERROS } from "@/lib/nfse/providers/nacional/erros";
 import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
+import { EnderecoCampos } from "@/components/EnderecoCampos";
+import { ENDERECO_VAZIO, faltasEnderecoNacional, normalizarEndereco } from "@/lib/nfse/tomador";
+import type { EnderecoTomador } from "@/lib/nfse/types";
 
 const PASSOS = ["Pessoas", "Serviço", "Valores", "Revisão"];
 const novoId = () => (crypto.randomUUID?.() || `${Date.now()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").padEnd(24, "0");
@@ -24,7 +27,7 @@ export default function Emitir() {
   const clientes = useColecao<any>(escritorioId ? `escritorios/${escritorioId}/clientes` : null);
   const [passo, setPasso] = useState(0);
   const chave = useRef(novoId());
-  const [t, setT] = useState({ cpfCnpj: "", nome: "", email: "", fone: "" });
+  const [t, setT] = useState<{ cpfCnpj: string; nome: string; email: string; fone: string; im: string; end: EnderecoTomador }>({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } });
   const [serv, setServ] = useState<ServicoNacional | null>(null);
   const [cTribMun, setCTribMun] = useState<string | null>(null);
   const [disc, setDisc] = useState(""); const [valor, setValor] = useState(""); const [issRetido, setIssRetido] = useState(false);
@@ -71,7 +74,11 @@ export default function Emitir() {
   const aliqPau = Number(String(pau?.aliquota ?? "").replace(",", "."));
   const pauOk = !!pau && /^\d{5}$/.test(pau.codigoServico) && aliqPau > 0 && aliqPau <= 5 && /^\d{9}$/.test(pau.nbs) && /^\d{6}$/.test(pau.cClassTrib) && /^\d{6}$/.test(pau.cIndOp);
   const valida = [
-    () => (!doc || validarCpfCnpj(doc)) && (!doc || t.nome.trim().length > 1) ? "" : "Confira o CPF/CNPJ e o nome do tomador.",
+    () => {
+      if (doc && !(validarCpfCnpj(doc) && t.nome.trim().length > 1)) return "Confira o CPF/CNPJ e o nome do tomador.";
+      const faltas = ePau ? [] : faltasEnderecoNacional(normalizarEndereco(t.end));
+      return faltas.length ? `Endereço do tomador incompleto: informe ${faltas.join(", ")} (ou deixe o endereço em branco).` : "";
+    },
     () => (ePau ? (pauOk ? "" : "Informe o código do serviço (5 dígitos), a alíquota do ISS (0,01 a 5%), o NBS (9), o cClassTrib (6) e o cIndOp (6).") : serv ? "" : "Escolha o serviço."),
     () => (valorNum > 0 && disc.trim() && (ePau || /^\d{3}$/.test(mun)) ? "" : ePau ? "Informe o valor e a discriminação." : "Informe valor, discriminação e o código complementar (3 dígitos)."),
     () => "",
@@ -88,22 +95,22 @@ export default function Emitir() {
         : { tom: "aviso", t: `O município não retornou parametrização para este código (HTTP ${r.http}${r.mensagem ? `: ${r.mensagem}` : ""}). Pode ser só a consulta; a emissão confirma.` });
       } catch (e: any) { setConf({ tom: "erro", t: e.message }); }
   }
-  function aplicarCliente(c: any) { setT({ cpfCnpj: c.cpfCnpj || "", nome: c.nome || "", email: c.email || "", fone: c.telefone || "" }); setBusca(""); }
+  function aplicarCliente(c: any) { setT({ cpfCnpj: c.cpfCnpj || "", nome: c.nome || "", email: c.email || "", fone: c.telefone || "", im: c.inscricaoMunicipal || "", end: { ...ENDERECO_VAZIO, ...(c.endereco || {}) } }); setBusca(""); }
   async function consultarCnpj() {
-    try { const r = await api(`/api/consulta/cnpj?cnpj=${doc}`); setT((x) => ({ ...x, nome: r.razaoSocial || x.nome, email: x.email || r.email || "" })); if (r.aviso) setErro(r.aviso); } catch (e: any) { setErro(e.message); }
+    try { const r = await api(`/api/consulta/cnpj?cnpj=${doc}`); setT((x) => ({ ...x, nome: r.razaoSocial || x.nome, email: x.email || r.email || "", end: Object.values(x.end).some(Boolean) ? x.end : { ...ENDERECO_VAZIO, ...r.endereco } })); if (r.aviso) setErro(r.aviso); } catch (e: any) { setErro(e.message); }
   }
 
   async function emitir() {
     setConfirmar(false); setBusy(true); setErro(""); setResultado(null);
     try {
-      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
+      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
       setResultado(r);
       if (r.status === "autorizada" && salvarCliente && doc && !clientes.dados.some((c) => (c.cpfCnpj || "") === doc)) {
-        await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
+        await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, inscricaoMunicipal: t.im.replace(/\D/g, ""), endereco: normalizarEndereco(t.end) ?? null, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
       }
     } catch (e: any) { setErro(e.message); setResultado(e.dados || null); } finally { setBusy(false); }
   }
-  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "" }); setDisc(""); setValor(""); setErro(""); setConf(null); }
+  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); }
 
   if (resultado?.status === "autorizada" || resultado?.status === "validada") return (
     <div className="card p-8 text-center space-y-4 max-w-xl mx-auto">
@@ -131,6 +138,8 @@ export default function Emitir() {
             <Campo rotulo="E-mail"><input className="input" type="email" value={t.email} onChange={(e) => setT({ ...t, email: e.target.value })} /></Campo>
             <Campo rotulo="Telefone"><input className="input" value={t.fone} onChange={(e) => setT({ ...t, fone: e.target.value })} /></Campo>
           </div>
+          <Campo rotulo="Inscrição municipal do tomador (CCM)" dica="Só para tomador estabelecido em São Paulo. Opcional."><input className="input sm:max-w-xs" inputMode="numeric" maxLength={12} value={t.im} onChange={(e) => setT({ ...t, im: e.target.value.replace(/\D/g, "") })} /></Campo>
+          <div><span className="label">Endereço do tomador</span><EnderecoCampos valor={t.end} onChange={(end) => setT({ ...t, end })} onErro={setErro} /></div>
           {doc && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={salvarCliente} onChange={(e) => setSalvarCliente(e.target.checked)} /> Salvar este tomador em Clientes</label>}
         </>)}
 
@@ -189,7 +198,7 @@ export default function Emitir() {
           <h2 className="font-semibold text-brand-900">Revisão</h2>
           <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
             <div><dt className="label">Prestador</dt><dd>{empresa.razaoSocial}<br /><span className="text-ink-500">{mascaraCpfCnpj(empresa.cnpj)}</span></dd></div>
-            <div><dt className="label">Tomador</dt><dd>{t.nome || "Não identificado"}<br /><span className="text-ink-500">{doc ? mascaraCpfCnpj(doc) : ""}</span></dd></div>
+            <div><dt className="label">Tomador</dt><dd>{t.nome || "Não identificado"}<br /><span className="text-ink-500">{doc ? mascaraCpfCnpj(doc) : ""}</span>{t.end.logradouro && <><br /><span className="text-ink-500">{[t.end.logradouro, t.end.numero, t.end.complemento, t.end.bairro].filter(Boolean).join(", ")} — {[t.end.municipio, t.end.uf].filter(Boolean).join("/")} {t.end.cep}</span></>}</dd></div>
             <div className="sm:col-span-2"><dt className="label">Serviço</dt><dd>{ePau ? `Código ${pau?.codigoServico} da Prefeitura · ISS ${pau?.aliquota}%` : <>{serv && `${formatarCodigoServico(serv.c)} — ${serv.d}`} <span className="text-ink-500">(compl. {mun})</span></>}</dd></div>
             <div className="sm:col-span-2"><dt className="label">Discriminação</dt><dd className="whitespace-pre-wrap">{disc}</dd></div>
             <div><dt className="label">Valor</dt><dd className="text-lg font-bold text-brand-900">{formatarMoeda(valorNum)}</dd></div>

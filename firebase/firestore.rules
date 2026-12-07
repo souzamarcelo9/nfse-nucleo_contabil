@@ -46,7 +46,7 @@ service cloud.firestore {
       match /clientes/{cid} {
         allow read: if souMembro(eid);
         allow create, update: if podeEscrever(eid) &&
-          request.resource.data.keys().hasOnly(["nome", "cpfCnpj", "email", "telefone", "endereco", "observacoes", "empresaIds", "criadoEm", "atualizadoEm", "criadoPor"]) &&
+          request.resource.data.keys().hasOnly(["nome", "cpfCnpj", "email", "telefone", "endereco", "inscricaoMunicipal", "observacoes", "empresaIds", "criadoEm", "atualizadoEm", "criadoPor"]) &&
           request.resource.data.nome is string && request.resource.data.nome.size() > 1 && request.resource.data.nome.size() <= 150 &&
           request.resource.data.cpfCnpj is string && request.resource.data.cpfCnpj.size() in [0, 11, 14];
         allow delete: if souAdmin(eid);

@@ -2,6 +2,7 @@
 import { apenasDigitos, textoLivre, validarCpfCnpj } from "../../util";
 import type { EntradaEmissao, Empresa } from "../../types";
 import { TIPOS_RETENCAO } from "./retencao";
+import { normalizarEndereco, normalizarInscricaoMunicipal } from "../../tomador";
 
 /** Valida o que a Nota Paulistana exige e devolve a entrada normalizada. */
 export function validarEntrada(e: EntradaEmissao, empresa: Empresa) {
@@ -12,6 +13,9 @@ export function validarEntrada(e: EntradaEmissao, empresa: Empresa) {
   const doc = apenasDigitos(e.tomador?.cpfCnpj);
   if (doc && !validarCpfCnpj(doc)) throw new Error("CPF/CNPJ do tomador inválido.");
   if (doc && !textoLivre(e.tomador?.nome, 150)) throw new Error("Informe o nome/razão social do tomador.");
+  const endereco = normalizarEndereco(e.tomador?.endereco); // na Paulistana o endereço é opcional (a Prefeitura ignora se o tomador é de SP)
+  const inscricaoMunicipal = normalizarInscricaoMunicipal(e.tomador?.inscricaoMunicipal);
+  const email = String(e.tomador?.email || "").trim().slice(0, 75);
   const valor = Number(e.valor);
   if (!(valor > 0) || valor > 1e9) throw new Error("Valor do serviço inválido.");
   const disc = textoLivre(e.discriminacao, 1000);
@@ -25,7 +29,7 @@ export function validarEntrada(e: EntradaEmissao, empresa: Empresa) {
   if (!TIPOS_RETENCAO[tipoRetencao]) throw new Error("Tipo de retenção PIS/COFINS/CSLL inválido.");
   if (tipoRetencao !== "0" && doc.length !== 14) throw new Error("Retenção de PIS/COFINS/CSLL só se aplica a tomador pessoa jurídica (CNPJ).");
   return {
-    chaveIdempotencia: e.chaveIdempotencia, doc, nome: textoLivre(e.tomador?.nome, 150), disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true,
+    chaveIdempotencia: e.chaveIdempotencia, doc, nome: textoLivre(e.tomador?.nome, 150), email, inscricaoMunicipal, endereco, disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true,
     codigoServico: reg(x.codigoServico, 5, "O código do serviço da Prefeitura"), aliquota, tipoRetencao,
     nbs: reg(x.nbs, 9, "O NBS"), cClassTrib: reg(x.cClassTrib, 6, "O cClassTrib"), cIndOp: reg(x.cIndOp, 6, "O cIndOp"),
   };

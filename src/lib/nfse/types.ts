@@ -80,11 +80,18 @@ export interface Empresa {
   ativo?: boolean;
 }
 
+export interface EnderecoTomador {
+  cep: string; logradouro: string; numero: string; complemento: string; bairro: string; municipio: string; uf: string;
+  codigoMunicipio: string; // IBGE, 7 dígitos
+}
+
 export interface TomadorNota {
   cpfCnpj: string;
   nome: string;
   email?: string;
   fone?: string;
+  inscricaoMunicipal?: string;
+  endereco?: EnderecoTomador;
 }
 
 export type StatusNota = "processando" | "autorizada" | "rejeitada" | "cancelada" | "erro" | "validada"; // validada = teste da Nota Paulistana (nenhuma NFS-e gerada)

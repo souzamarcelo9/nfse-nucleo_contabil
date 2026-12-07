@@ -81,8 +81,13 @@ export function montarDpsXml(p: ParametrosDps): string {
   const tEmail = String(p.tomador.email || "").trim();
   const temTomador = (tDoc.length === 11 || tDoc.length === 14) && tNome;
   const tag = tDoc.length === 14 ? "CNPJ" : "CPF";
+  const tIM = apenasDigitos(p.tomador.inscricaoMunicipal);
+  const tEnd = p.tomador.endereco;
+  const endXml = tEnd && tEnd.codigoMunicipio.length === 7 && tEnd.cep.length === 8 && tEnd.logradouro && tEnd.bairro
+    ? `<end><endNac><cMun>${tEnd.codigoMunicipio}</cMun><CEP>${tEnd.cep}</CEP></endNac><xLgr>${esc(tEnd.logradouro)}</xLgr><nro>${esc(tEnd.numero || "S/N")}</nro>${tEnd.complemento ? `<xCpl>${esc(tEnd.complemento)}</xCpl>` : ""}<xBairro>${esc(tEnd.bairro)}</xBairro></end>`
+    : "";
   const toma = temTomador
-    ? `<toma><${tag}>${tDoc}</${tag}><xNome>${esc(tNome)}</xNome>${tFone.length >= 6 && tFone.length <= 20 ? `<fone>${tFone}</fone>` : ""}${tEmail && tEmail.length <= 80 ? `<email>${esc(tEmail)}</email>` : ""}</toma>`
+    ? `<toma><${tag}>${tDoc}</${tag}>${tIM && tIM.length <= 15 ? `<IM>${tIM}</IM>` : ""}<xNome>${esc(tNome)}</xNome>${endXml}${tFone.length >= 6 && tFone.length <= 20 ? `<fone>${tFone}</fone>` : ""}${tEmail && tEmail.length <= 80 ? `<email>${esc(tEmail)}</email>` : ""}</toma>`
     : "";
 
   const im = apenasDigitos(e.inscricaoMunicipal);

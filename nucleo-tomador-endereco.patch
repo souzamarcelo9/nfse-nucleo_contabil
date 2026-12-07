@@ -1,0 +1,507 @@
+diff --git a/firebase/firestore.rules b/firebase/firestore.rules
+index 8ae1094..fb415a5 100644
+--- a/firebase/firestore.rules
++++ b/firebase/firestore.rules
+@@ -46,7 +46,7 @@ service cloud.firestore {
+       match /clientes/{cid} {
+         allow read: if souMembro(eid);
+         allow create, update: if podeEscrever(eid) &&
+-          request.resource.data.keys().hasOnly(["nome", "cpfCnpj", "email", "telefone", "endereco", "observacoes", "empresaIds", "criadoEm", "atualizadoEm", "criadoPor"]) &&
++          request.resource.data.keys().hasOnly(["nome", "cpfCnpj", "email", "telefone", "endereco", "inscricaoMunicipal", "observacoes", "empresaIds", "criadoEm", "atualizadoEm", "criadoPor"]) &&
+           request.resource.data.nome is string && request.resource.data.nome.size() > 1 && request.resource.data.nome.size() <= 150 &&
+           request.resource.data.cpfCnpj is string && request.resource.data.cpfCnpj.size() in [0, 11, 14];
+         allow delete: if souAdmin(eid);
+diff --git a/src/app/(app)/clientes/page.tsx b/src/app/(app)/clientes/page.tsx
+index 4841d03..e21af05 100644
+--- a/src/app/(app)/clientes/page.tsx
++++ b/src/app/(app)/clientes/page.tsx
+@@ -9,9 +9,12 @@ import { db } from "@/lib/firebase/client";
+ import { Alerta, Campo, Carregando, Modal, Titulo, Vazio } from "@/components/ui";
+ import { mascaraCpfCnpj } from "@/lib/formatos";
+ import { validarCpfCnpj } from "@/lib/nfse/util";
++import { EnderecoCampos } from "@/components/EnderecoCampos";
++import { ENDERECO_VAZIO, normalizarEndereco, normalizarInscricaoMunicipal } from "@/lib/nfse/tomador";
++import type { EnderecoTomador } from "@/lib/nfse/types";
+ 
+-type Cliente = { id: string; nome: string; cpfCnpj: string; email?: string; telefone?: string; observacoes?: string };
+-const vazio = { nome: "", cpfCnpj: "", email: "", telefone: "", observacoes: "" };
++type Cliente = { id: string; nome: string; cpfCnpj: string; email?: string; telefone?: string; observacoes?: string; inscricaoMunicipal?: string; endereco?: Partial<EnderecoTomador> };
++const vazio = { nome: "", cpfCnpj: "", email: "", telefone: "", observacoes: "", inscricaoMunicipal: "", endereco: { ...ENDERECO_VAZIO } };
+ 
+ export default function Clientes() {
+   const { escritorioId, podeEmitir, ehAdmin, user } = useApp();
+@@ -21,15 +24,17 @@ export default function Clientes() {
+ 
+   async function buscarCnpj() {
+     const d = edit!.cpfCnpj.replace(/\D/g, ""); if (d.length !== 14) return;
+-    try { const r = await api(`/api/consulta/cnpj?cnpj=${d}`); setEdit((x) => ({ ...x!, nome: r.razaoSocial || x!.nome, email: x!.email || r.email || "", telefone: x!.telefone || r.telefone || "" })); setErro(r.aviso || ""); } catch (e: any) { setErro(e.message); }
++    try { const r = await api(`/api/consulta/cnpj?cnpj=${d}`); setEdit((x) => ({ ...x!, nome: r.razaoSocial || x!.nome, email: x!.email || r.email || "", telefone: x!.telefone || r.telefone || "", endereco: Object.values(x!.endereco).some(Boolean) ? x!.endereco : { ...ENDERECO_VAZIO, ...r.endereco } })); setErro(r.aviso || ""); } catch (e: any) { setErro(e.message); }
+   }
+   async function salvar(e: React.FormEvent) {
+     e.preventDefault(); setErro("");
+     const d = edit!.cpfCnpj.replace(/\D/g, "");
+     if (d && !validarCpfCnpj(d)) return setErro("CPF/CNPJ inválido.");
++    let endereco, inscricaoMunicipal;
++    try { endereco = normalizarEndereco(edit!.endereco); inscricaoMunicipal = normalizarInscricaoMunicipal(edit!.inscricaoMunicipal); } catch (err) { return setErro((err as Error).message); }
+     setBusy(true);
+     try {
+-      const base = { nome: edit!.nome.trim(), cpfCnpj: d, email: edit!.email.trim(), telefone: edit!.telefone.replace(/\D/g, ""), observacoes: edit!.observacoes.trim(), atualizadoEm: serverTimestamp() };
++      const base = { nome: edit!.nome.trim(), cpfCnpj: d, email: edit!.email.trim(), telefone: edit!.telefone.replace(/\D/g, ""), observacoes: edit!.observacoes.trim(), inscricaoMunicipal, endereco: endereco ?? null, atualizadoEm: serverTimestamp() };
+       if (edit!.id) await updateDoc(doc(db(), `escritorios/${escritorioId}/clientes/${edit!.id}`), base);
+       else await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { ...base, empresaIds: [], criadoEm: serverTimestamp(), criadoPor: user?.uid });
+       setEdit(null);
+@@ -46,16 +51,18 @@ export default function Clientes() {
+           <table className="w-full"><thead><tr><th className="th">Nome</th><th className="th">CPF/CNPJ</th><th className="th">E-mail</th><th className="th" /></tr></thead>
+             <tbody>{lista.map((c) => (
+               <tr key={c.id} className="hover:bg-ink-50">
+-                <td className="td"><button className="font-semibold text-brand-800 hover:underline text-left" disabled={!podeEmitir} onClick={() => { setErro(""); setEdit({ nome: c.nome, cpfCnpj: c.cpfCnpj || "", email: c.email || "", telefone: c.telefone || "", observacoes: c.observacoes || "", id: c.id }); }}>{c.nome}</button></td>
++                <td className="td"><button className="font-semibold text-brand-800 hover:underline text-left" disabled={!podeEmitir} onClick={() => { setErro(""); setEdit({ nome: c.nome, cpfCnpj: c.cpfCnpj || "", email: c.email || "", telefone: c.telefone || "", observacoes: c.observacoes || "", inscricaoMunicipal: c.inscricaoMunicipal || "", endereco: { ...ENDERECO_VAZIO, ...(c.endereco || {}) }, id: c.id }); }}>{c.nome}</button></td>
+                 <td className="td tabular-nums">{mascaraCpfCnpj(c.cpfCnpj || "")}</td><td className="td">{c.email}</td>
+                 <td className="td text-right">{ehAdmin && <button aria-label="Excluir" className="p-1 text-rose-600" onClick={() => excluir(c)}><Trash2 size={15} /></button>}</td>
+               </tr>))}</tbody></table>)}
+       </div>
+-      <Modal aberto={!!edit} onFechar={() => setEdit(null)} titulo={edit?.id ? "Editar cliente" : "Novo cliente"}>
++      <Modal aberto={!!edit} onFechar={() => setEdit(null)} titulo={edit?.id ? "Editar cliente" : "Novo cliente"} largura="max-w-2xl">
+         {edit && <form onSubmit={salvar} className="space-y-4">
+           <Campo rotulo="CPF / CNPJ"><input className="input" inputMode="numeric" value={mascaraCpfCnpj(edit.cpfCnpj)} onBlur={buscarCnpj} onChange={(e) => setEdit({ ...edit, cpfCnpj: e.target.value })} /></Campo>
+           <Campo rotulo="Nome / razão social"><input className="input" required minLength={2} value={edit.nome} onChange={(e) => setEdit({ ...edit, nome: e.target.value })} /></Campo>
+           <div className="grid grid-cols-2 gap-3"><Campo rotulo="E-mail"><input className="input" type="email" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></Campo><Campo rotulo="Telefone"><input className="input" value={edit.telefone} onChange={(e) => setEdit({ ...edit, telefone: e.target.value })} /></Campo></div>
++          <Campo rotulo="Inscrição municipal (CCM)" dica="Só para tomador estabelecido em São Paulo. Opcional."><input className="input" inputMode="numeric" maxLength={12} value={edit.inscricaoMunicipal} onChange={(e) => setEdit({ ...edit, inscricaoMunicipal: e.target.value.replace(/\D/g, "") })} /></Campo>
++          <div><span className="label">Endereço</span><EnderecoCampos valor={edit.endereco as EnderecoTomador} onChange={(endereco) => setEdit({ ...edit, endereco })} onErro={setErro} /></div>
+           <Campo rotulo="Observações"><textarea className="input" rows={2} value={edit.observacoes} onChange={(e) => setEdit({ ...edit, observacoes: e.target.value })} /></Campo>
+           {erro && <Alerta tom="erro">{erro}</Alerta>}
+           <div className="flex justify-end gap-2"><button type="button" className="btn-ghost" onClick={() => setEdit(null)}>Cancelar</button><button className="btn-primary" disabled={busy}>Salvar</button></div>
+diff --git a/src/app/(app)/emitir/page.tsx b/src/app/(app)/emitir/page.tsx
+index ebfd771..923bdf9 100644
+--- a/src/app/(app)/emitir/page.tsx
++++ b/src/app/(app)/emitir/page.tsx
+@@ -15,6 +15,9 @@ import { formatarCodigoServico, servicoPorCodigo, type ServicoNacional } from "@
+ import { AMBIENTES } from "@/lib/nfse/types";
+ import { DICAS_ERROS } from "@/lib/nfse/providers/nacional/erros";
+ import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
++import { EnderecoCampos } from "@/components/EnderecoCampos";
++import { ENDERECO_VAZIO, faltasEnderecoNacional, normalizarEndereco } from "@/lib/nfse/tomador";
++import type { EnderecoTomador } from "@/lib/nfse/types";
+ 
+ const PASSOS = ["Pessoas", "Serviço", "Valores", "Revisão"];
+ const novoId = () => (crypto.randomUUID?.() || `${Date.now()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").padEnd(24, "0");
+@@ -24,7 +27,7 @@ export default function Emitir() {
+   const clientes = useColecao<any>(escritorioId ? `escritorios/${escritorioId}/clientes` : null);
+   const [passo, setPasso] = useState(0);
+   const chave = useRef(novoId());
+-  const [t, setT] = useState({ cpfCnpj: "", nome: "", email: "", fone: "" });
++  const [t, setT] = useState<{ cpfCnpj: string; nome: string; email: string; fone: string; im: string; end: EnderecoTomador }>({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } });
+   const [serv, setServ] = useState<ServicoNacional | null>(null);
+   const [cTribMun, setCTribMun] = useState<string | null>(null);
+   const [disc, setDisc] = useState(""); const [valor, setValor] = useState(""); const [issRetido, setIssRetido] = useState(false);
+@@ -71,7 +74,11 @@ export default function Emitir() {
+   const aliqPau = Number(String(pau?.aliquota ?? "").replace(",", "."));
+   const pauOk = !!pau && /^\d{5}$/.test(pau.codigoServico) && aliqPau > 0 && aliqPau <= 5 && /^\d{9}$/.test(pau.nbs) && /^\d{6}$/.test(pau.cClassTrib) && /^\d{6}$/.test(pau.cIndOp);
+   const valida = [
+-    () => (!doc || validarCpfCnpj(doc)) && (!doc || t.nome.trim().length > 1) ? "" : "Confira o CPF/CNPJ e o nome do tomador.",
++    () => {
++      if (doc && !(validarCpfCnpj(doc) && t.nome.trim().length > 1)) return "Confira o CPF/CNPJ e o nome do tomador.";
++      const faltas = ePau ? [] : faltasEnderecoNacional(normalizarEndereco(t.end));
++      return faltas.length ? `Endereço do tomador incompleto: informe ${faltas.join(", ")} (ou deixe o endereço em branco).` : "";
++    },
+     () => (ePau ? (pauOk ? "" : "Informe o código do serviço (5 dígitos), a alíquota do ISS (0,01 a 5%), o NBS (9), o cClassTrib (6) e o cIndOp (6).") : serv ? "" : "Escolha o serviço."),
+     () => (valorNum > 0 && disc.trim() && (ePau || /^\d{3}$/.test(mun)) ? "" : ePau ? "Informe o valor e a discriminação." : "Informe valor, discriminação e o código complementar (3 dígitos)."),
+     () => "",
+@@ -88,22 +95,22 @@ export default function Emitir() {
+         : { tom: "aviso", t: `O município não retornou parametrização para este código (HTTP ${r.http}${r.mensagem ? `: ${r.mensagem}` : ""}). Pode ser só a consulta; a emissão confirma.` });
+       } catch (e: any) { setConf({ tom: "erro", t: e.message }); }
+   }
+-  function aplicarCliente(c: any) { setT({ cpfCnpj: c.cpfCnpj || "", nome: c.nome || "", email: c.email || "", fone: c.telefone || "" }); setBusca(""); }
++  function aplicarCliente(c: any) { setT({ cpfCnpj: c.cpfCnpj || "", nome: c.nome || "", email: c.email || "", fone: c.telefone || "", im: c.inscricaoMunicipal || "", end: { ...ENDERECO_VAZIO, ...(c.endereco || {}) } }); setBusca(""); }
+   async function consultarCnpj() {
+-    try { const r = await api(`/api/consulta/cnpj?cnpj=${doc}`); setT((x) => ({ ...x, nome: r.razaoSocial || x.nome, email: x.email || r.email || "" })); if (r.aviso) setErro(r.aviso); } catch (e: any) { setErro(e.message); }
++    try { const r = await api(`/api/consulta/cnpj?cnpj=${doc}`); setT((x) => ({ ...x, nome: r.razaoSocial || x.nome, email: x.email || r.email || "", end: Object.values(x.end).some(Boolean) ? x.end : { ...ENDERECO_VAZIO, ...r.endereco } })); if (r.aviso) setErro(r.aviso); } catch (e: any) { setErro(e.message); }
+   }
+ 
+   async function emitir() {
+     setConfirmar(false); setBusy(true); setErro(""); setResultado(null);
+     try {
+-      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
++      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
+       setResultado(r);
+       if (r.status === "autorizada" && salvarCliente && doc && !clientes.dados.some((c) => (c.cpfCnpj || "") === doc)) {
+-        await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
++        await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, inscricaoMunicipal: t.im.replace(/\D/g, ""), endereco: normalizarEndereco(t.end) ?? null, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
+       }
+     } catch (e: any) { setErro(e.message); setResultado(e.dados || null); } finally { setBusy(false); }
+   }
+-  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "" }); setDisc(""); setValor(""); setErro(""); setConf(null); }
++  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); }
+ 
+   if (resultado?.status === "autorizada" || resultado?.status === "validada") return (
+     <div className="card p-8 text-center space-y-4 max-w-xl mx-auto">
+@@ -131,6 +138,8 @@ export default function Emitir() {
+             <Campo rotulo="E-mail"><input className="input" type="email" value={t.email} onChange={(e) => setT({ ...t, email: e.target.value })} /></Campo>
+             <Campo rotulo="Telefone"><input className="input" value={t.fone} onChange={(e) => setT({ ...t, fone: e.target.value })} /></Campo>
+           </div>
++          <Campo rotulo="Inscrição municipal do tomador (CCM)" dica="Só para tomador estabelecido em São Paulo. Opcional."><input className="input sm:max-w-xs" inputMode="numeric" maxLength={12} value={t.im} onChange={(e) => setT({ ...t, im: e.target.value.replace(/\D/g, "") })} /></Campo>
++          <div><span className="label">Endereço do tomador</span><EnderecoCampos valor={t.end} onChange={(end) => setT({ ...t, end })} onErro={setErro} /></div>
+           {doc && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={salvarCliente} onChange={(e) => setSalvarCliente(e.target.checked)} /> Salvar este tomador em Clientes</label>}
+         </>)}
+ 
+@@ -189,7 +198,7 @@ export default function Emitir() {
+           <h2 className="font-semibold text-brand-900">Revisão</h2>
+           <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
+             <div><dt className="label">Prestador</dt><dd>{empresa.razaoSocial}<br /><span className="text-ink-500">{mascaraCpfCnpj(empresa.cnpj)}</span></dd></div>
+-            <div><dt className="label">Tomador</dt><dd>{t.nome || "Não identificado"}<br /><span className="text-ink-500">{doc ? mascaraCpfCnpj(doc) : ""}</span></dd></div>
++            <div><dt className="label">Tomador</dt><dd>{t.nome || "Não identificado"}<br /><span className="text-ink-500">{doc ? mascaraCpfCnpj(doc) : ""}</span>{t.end.logradouro && <><br /><span className="text-ink-500">{[t.end.logradouro, t.end.numero, t.end.complemento, t.end.bairro].filter(Boolean).join(", ")} — {[t.end.municipio, t.end.uf].filter(Boolean).join("/")} {t.end.cep}</span></>}</dd></div>
+             <div className="sm:col-span-2"><dt className="label">Serviço</dt><dd>{ePau ? `Código ${pau?.codigoServico} da Prefeitura · ISS ${pau?.aliquota}%` : <>{serv && `${formatarCodigoServico(serv.c)} — ${serv.d}`} <span className="text-ink-500">(compl. {mun})</span></>}</dd></div>
+             <div className="sm:col-span-2"><dt className="label">Discriminação</dt><dd className="whitespace-pre-wrap">{disc}</dd></div>
+             <div><dt className="label">Valor</dt><dd className="text-lg font-bold text-brand-900">{formatarMoeda(valorNum)}</dd></div>
+diff --git a/src/app/api/consulta/cep/route.ts b/src/app/api/consulta/cep/route.ts
+index c7e5cf9..bcd9ae1 100644
+--- a/src/app/api/consulta/cep/route.ts
++++ b/src/app/api/consulta/cep/route.ts
+@@ -3,14 +3,22 @@ import { apenasDigitos } from "@/lib/nfse/util";
+ 
+ export const runtime = "nodejs";
+ 
++const get = (url: string) => fetch(url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(8000) }).catch(() => null);
++
++/** Consulta de CEP: ViaCEP (traz o código IBGE do município) e, se falhar, BrasilAPI (sem o código IBGE). */
+ export async function GET(req: Request) {
+   return responder(async () => {
+     await usuarioDaRequisicao(req);
+     const cep = apenasDigitos(new URL(req.url).searchParams.get("cep"));
+     if (cep.length !== 8) throw new ApiError(400, "CEP inválido.");
+-    const r = await fetch(`https://brasilapi.com.br/api/cep/v1/${cep}`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(10000) }).catch(() => null);
+-    if (!r || !r.ok) throw new ApiError(r?.status === 404 ? 404 : 502, r?.status === 404 ? "CEP não encontrado." : "Consulta de CEP indisponível. Preencha manualmente.");
++    const v = await get(`https://viacep.com.br/ws/${cep}/json/`);
++    if (v?.ok) {
++      const d = await v.json().catch(() => null);
++      if (d && !d.erro) return { cep, logradouro: d.logradouro || "", bairro: d.bairro || "", municipio: d.localidade || "", uf: d.uf || "", codigoMunicipio: apenasDigitos(d.ibge) };
++    }
++    const r = await get(`https://brasilapi.com.br/api/cep/v1/${cep}`);
++    if (!r || !r.ok) throw new ApiError(v?.ok || r?.status === 404 ? 404 : 502, v?.ok || r?.status === 404 ? "CEP não encontrado." : "Consulta de CEP indisponível. Preencha manualmente.");
+     const d = await r.json();
+-    return { cep, logradouro: d.street || "", bairro: d.neighborhood || "", municipio: d.city || "", uf: d.state || "" };
++    return { cep, logradouro: d.street || "", bairro: d.neighborhood || "", municipio: d.city || "", uf: d.state || "", codigoMunicipio: "" };
+   });
+ }
+diff --git a/src/components/EnderecoCampos.tsx b/src/components/EnderecoCampos.tsx
+new file mode 100644
+index 0000000..1d8d625
+--- /dev/null
++++ b/src/components/EnderecoCampos.tsx
+@@ -0,0 +1,34 @@
++"use client";
++import { useState } from "react";
++import { api } from "@/lib/api";
++import { mascaraCep } from "@/lib/formatos";
++import { Campo } from "@/components/ui";
++import { MUNICIPIOS_IBGE } from "@/lib/nfse/municipios-ibge";
++import type { EnderecoTomador } from "@/lib/nfse/types";
++
++/** Campos de endereço do tomador (os mesmos que aparecem na NFS-e). Preenche a partir do CEP. */
++export function EnderecoCampos({ valor, onChange, onErro }: { valor: EnderecoTomador; onChange: (e: EnderecoTomador) => void; onErro?: (m: string) => void }) {
++  const [buscando, setBuscando] = useState(false);
++  const set = (k: keyof EnderecoTomador, v: string) => onChange({ ...valor, [k]: v });
++  async function buscarCep() {
++    const cep = valor.cep.replace(/\D/g, ""); if (cep.length !== 8) return;
++    setBuscando(true);
++    try {
++      const r = await api(`/api/consulta/cep?cep=${cep}`);
++      const cod = r.codigoMunicipio || Object.entries(MUNICIPIOS_IBGE).find(([, [n, u]]) => u === r.uf && n.toLowerCase() === String(r.municipio).toLowerCase())?.[0] || valor.codigoMunicipio;
++      onChange({ ...valor, cep, logradouro: r.logradouro || valor.logradouro, bairro: r.bairro || valor.bairro, municipio: r.municipio || valor.municipio, uf: r.uf || valor.uf, codigoMunicipio: cod || "" });
++    } catch (e: any) { onErro?.(e.message); } finally { setBuscando(false); }
++  }
++  return (
++    <div className="grid grid-cols-6 gap-3">
++      <Campo rotulo="CEP" className="col-span-2"><input className="input" inputMode="numeric" placeholder={buscando ? "Buscando…" : ""} value={mascaraCep(valor.cep)} onBlur={buscarCep} onChange={(e) => set("cep", e.target.value.replace(/\D/g, "").slice(0, 8))} /></Campo>
++      <Campo rotulo="Logradouro" className="col-span-4"><input className="input" maxLength={255} value={valor.logradouro} onChange={(e) => set("logradouro", e.target.value)} /></Campo>
++      <Campo rotulo="Número" className="col-span-2"><input className="input" maxLength={60} value={valor.numero} onChange={(e) => set("numero", e.target.value)} /></Campo>
++      <Campo rotulo="Complemento" className="col-span-4"><input className="input" maxLength={156} value={valor.complemento} onChange={(e) => set("complemento", e.target.value)} /></Campo>
++      <Campo rotulo="Bairro" className="col-span-3"><input className="input" maxLength={60} value={valor.bairro} onChange={(e) => set("bairro", e.target.value)} /></Campo>
++      <Campo rotulo="Município" className="col-span-3"><input className="input" maxLength={60} value={valor.municipio} onChange={(e) => set("municipio", e.target.value)} /></Campo>
++      <Campo rotulo="UF" className="col-span-2"><input className="input" maxLength={2} value={valor.uf} onChange={(e) => set("uf", e.target.value.toUpperCase())} /></Campo>
++      <Campo rotulo="Cód. IBGE do município" className="col-span-4" dica="Preenchido pelo CEP. Obrigatório para o Emissor Nacional."><input className="input" inputMode="numeric" maxLength={7} value={valor.codigoMunicipio} onChange={(e) => set("codigoMunicipio", e.target.value.replace(/\D/g, ""))} /></Campo>
++    </div>
++  );
++}
+diff --git a/src/lib/nfse/layouts/dps-1.01.ts b/src/lib/nfse/layouts/dps-1.01.ts
+index 00a06bd..94021fa 100644
+--- a/src/lib/nfse/layouts/dps-1.01.ts
++++ b/src/lib/nfse/layouts/dps-1.01.ts
+@@ -81,8 +81,13 @@ export function montarDpsXml(p: ParametrosDps): string {
+   const tEmail = String(p.tomador.email || "").trim();
+   const temTomador = (tDoc.length === 11 || tDoc.length === 14) && tNome;
+   const tag = tDoc.length === 14 ? "CNPJ" : "CPF";
++  const tIM = apenasDigitos(p.tomador.inscricaoMunicipal);
++  const tEnd = p.tomador.endereco;
++  const endXml = tEnd && tEnd.codigoMunicipio.length === 7 && tEnd.cep.length === 8 && tEnd.logradouro && tEnd.bairro
++    ? `<end><endNac><cMun>${tEnd.codigoMunicipio}</cMun><CEP>${tEnd.cep}</CEP></endNac><xLgr>${esc(tEnd.logradouro)}</xLgr><nro>${esc(tEnd.numero || "S/N")}</nro>${tEnd.complemento ? `<xCpl>${esc(tEnd.complemento)}</xCpl>` : ""}<xBairro>${esc(tEnd.bairro)}</xBairro></end>`
++    : "";
+   const toma = temTomador
+-    ? `<toma><${tag}>${tDoc}</${tag}><xNome>${esc(tNome)}</xNome>${tFone.length >= 6 && tFone.length <= 20 ? `<fone>${tFone}</fone>` : ""}${tEmail && tEmail.length <= 80 ? `<email>${esc(tEmail)}</email>` : ""}</toma>`
++    ? `<toma><${tag}>${tDoc}</${tag}>${tIM && tIM.length <= 15 ? `<IM>${tIM}</IM>` : ""}<xNome>${esc(tNome)}</xNome>${endXml}${tFone.length >= 6 && tFone.length <= 20 ? `<fone>${tFone}</fone>` : ""}${tEmail && tEmail.length <= 80 ? `<email>${esc(tEmail)}</email>` : ""}</toma>`
+     : "";
+ 
+   const im = apenasDigitos(e.inscricaoMunicipal);
+diff --git a/src/lib/nfse/providers/paulistana/entrada.ts b/src/lib/nfse/providers/paulistana/entrada.ts
+index 4c8b618..5bfeba9 100644
+--- a/src/lib/nfse/providers/paulistana/entrada.ts
++++ b/src/lib/nfse/providers/paulistana/entrada.ts
+@@ -2,6 +2,7 @@
+ import { apenasDigitos, textoLivre, validarCpfCnpj } from "../../util";
+ import type { EntradaEmissao, Empresa } from "../../types";
+ import { TIPOS_RETENCAO } from "./retencao";
++import { normalizarEndereco, normalizarInscricaoMunicipal } from "../../tomador";
+ 
+ /** Valida o que a Nota Paulistana exige e devolve a entrada normalizada. */
+ export function validarEntrada(e: EntradaEmissao, empresa: Empresa) {
+@@ -12,6 +13,9 @@ export function validarEntrada(e: EntradaEmissao, empresa: Empresa) {
+   const doc = apenasDigitos(e.tomador?.cpfCnpj);
+   if (doc && !validarCpfCnpj(doc)) throw new Error("CPF/CNPJ do tomador inválido.");
+   if (doc && !textoLivre(e.tomador?.nome, 150)) throw new Error("Informe o nome/razão social do tomador.");
++  const endereco = normalizarEndereco(e.tomador?.endereco); // na Paulistana o endereço é opcional (a Prefeitura ignora se o tomador é de SP)
++  const inscricaoMunicipal = normalizarInscricaoMunicipal(e.tomador?.inscricaoMunicipal);
++  const email = String(e.tomador?.email || "").trim().slice(0, 75);
+   const valor = Number(e.valor);
+   if (!(valor > 0) || valor > 1e9) throw new Error("Valor do serviço inválido.");
+   const disc = textoLivre(e.discriminacao, 1000);
+@@ -25,7 +29,7 @@ export function validarEntrada(e: EntradaEmissao, empresa: Empresa) {
+   if (!TIPOS_RETENCAO[tipoRetencao]) throw new Error("Tipo de retenção PIS/COFINS/CSLL inválido.");
+   if (tipoRetencao !== "0" && doc.length !== 14) throw new Error("Retenção de PIS/COFINS/CSLL só se aplica a tomador pessoa jurídica (CNPJ).");
+   return {
+-    chaveIdempotencia: e.chaveIdempotencia, doc, nome: textoLivre(e.tomador?.nome, 150), disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true,
++    chaveIdempotencia: e.chaveIdempotencia, doc, nome: textoLivre(e.tomador?.nome, 150), email, inscricaoMunicipal, endereco, disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true,
+     codigoServico: reg(x.codigoServico, 5, "O código do serviço da Prefeitura"), aliquota, tipoRetencao,
+     nbs: reg(x.nbs, 9, "O NBS"), cClassTrib: reg(x.cClassTrib, 6, "O cClassTrib"), cIndOp: reg(x.cIndOp, 6, "O cIndOp"),
+   };
+diff --git a/src/lib/nfse/providers/paulistana/xml.ts b/src/lib/nfse/providers/paulistana/xml.ts
+index 3438c78..093977b 100644
+--- a/src/lib/nfse/providers/paulistana/xml.ts
++++ b/src/lib/nfse/providers/paulistana/xml.ts
+@@ -18,6 +18,7 @@ import crypto from "node:crypto";
+ import { SignedXml } from "xml-crypto";
+ import { primeiroCertPem } from "../nacional/assinatura";
+ import { apenasDigitos } from "../../util";
++import type { EnderecoTomador } from "../../types";
+ 
+ export const NS_PAULISTANA = "http://www.prefeitura.sp.gov.br/nfe";
+ export const SERIE_RPS = "NUCLE"; // série própria do Núcleo (não colide com a "UNICA" de outros sistemas)
+@@ -38,7 +39,7 @@ export interface DadosRps {
+   valor: number;
+   codigoServico: string; // código do serviço da Prefeitura (5 dígitos, ex.: 04030)
+   aliquota: number; // fração (0.02 = 2%)
+-  tomador: { cpfCnpj: string; nome: string };
++  tomador: { cpfCnpj: string; nome: string; email?: string; inscricaoMunicipal?: string; endereco?: EnderecoTomador };
+   discriminacao: string;
+   retencoes: { pis: number; cofins: number; csll: number };
+   tipoRetencao: string; // RetencaoPisCofins: 0, 3–9 (as mesmas opções da tela da Prefeitura)
+@@ -72,11 +73,28 @@ export function assinarRps(r: DadosRps, privateKeyPem: string): string {
+   return sign.sign(privateKeyPem, "base64");
+ }
+ 
++/** Trechos opcionais do tomador no RPS (ordem do XSD: CPFCNPJ, InscricaoMunicipal, RazaoSocial, Endereco, Email). */
++export function trechosTomador(t: DadosRps["tomador"]) {
++  const e = t.endereco;
++  const im = apenasDigitos(t.inscricaoMunicipal);
++  const imOk = im && (!e?.uf || e.uf === "SP"); // a IM do tomador só vale para tomadores de São Paulo
++  const cortar = (v: string, n: number) => esc(v.slice(0, n));
++  const end = e && (e.logradouro || e.cep || e.bairro || e.codigoMunicipio || e.uf)
++    ? `<EnderecoTomador>${e.logradouro ? `<Logradouro>${cortar(e.logradouro, 50)}</Logradouro>` : ""}${e.numero ? `<NumeroEndereco>${cortar(e.numero, 10)}</NumeroEndereco>` : ""}${e.complemento ? `<ComplementoEndereco>${cortar(e.complemento, 30)}</ComplementoEndereco>` : ""}${e.bairro ? `<Bairro>${cortar(e.bairro, 30)}</Bairro>` : ""}${e.codigoMunicipio.length === 7 ? `<Cidade>${e.codigoMunicipio}</Cidade>` : ""}${e.uf.length === 2 ? `<UF>${e.uf}</UF>` : ""}${e.cep.length >= 7 ? `<CEP>${e.cep}</CEP>` : ""}</EnderecoTomador>`
++    : "";
++  return {
++    im: imOk ? `<InscricaoMunicipalTomador>${im}</InscricaoMunicipalTomador>` : "",
++    end,
++    email: t.email ? `<EmailTomador>${esc(t.email.slice(0, 75))}</EmailTomador>` : "",
++  };
++}
++
+ export function montarXmlRps(r: DadosRps, assinatura: string): string {
+   const doc = apenasDigitos(r.tomador.cpfCnpj);
+   const tagDoc = !doc ? `<NaoNIF>0</NaoNIF>` : doc.length === 11 ? `<CPF>${doc}</CPF>` : `<CNPJ>${doc}</CNPJ>`;
+   const v = (n: number) => n.toFixed(2);
+-  return `<RPS xmlns=""><Assinatura>${assinatura}</Assinatura><ChaveRPS><InscricaoPrestador>${apenasDigitos(r.inscricaoMunicipal)}</InscricaoPrestador><SerieRPS>${esc(r.serie)}</SerieRPS><NumeroRPS>${r.numero}</NumeroRPS></ChaveRPS><TipoRPS>RPS</TipoRPS><DataEmissao>${r.dataEmissao}</DataEmissao><StatusRPS>N</StatusRPS><TributacaoRPS>T</TributacaoRPS><ValorDeducoes>0.00</ValorDeducoes><ValorPIS>${v(r.retencoes.pis)}</ValorPIS><ValorCOFINS>${v(r.retencoes.cofins)}</ValorCOFINS><ValorINSS>0.00</ValorINSS><ValorIR>0.00</ValorIR><ValorCSLL>${v(r.retencoes.csll)}</ValorCSLL><CodigoServico>${r.codigoServico}</CodigoServico><AliquotaServicos>${r.aliquota}</AliquotaServicos><ISSRetido>${r.issRetido ? "true" : "false"}</ISSRetido><CPFCNPJTomador>${tagDoc}</CPFCNPJTomador>${r.tomador.nome && doc ? `<RazaoSocialTomador>${esc(r.tomador.nome)}</RazaoSocialTomador>` : ""}<Discriminacao>${esc(r.discriminacao)}</Discriminacao><RetencaoPisCofins>${r.tipoRetencao}</RetencaoPisCofins><ValorFinalCobrado>${v(r.valor)}</ValorFinalCobrado><ValorIPI>0.00</ValorIPI><ExigibilidadeSuspensa>0</ExigibilidadeSuspensa><NBS>${r.nbs}</NBS><cLocPrestacao>${r.cLocPrestacao}</cLocPrestacao><IBSCBS><finNFSe>0</finNFSe><indFinal>${r.indFinal}</indFinal><cIndOp>${r.cIndOp}</cIndOp><indDest>0</indDest><valores><trib><gIBSCBS><cClassTrib>${r.cClassTrib}</cClassTrib></gIBSCBS></trib></valores></IBSCBS></RPS>`;
++  const tt = trechosTomador(r.tomador);
++  return `<RPS xmlns=""><Assinatura>${assinatura}</Assinatura><ChaveRPS><InscricaoPrestador>${apenasDigitos(r.inscricaoMunicipal)}</InscricaoPrestador><SerieRPS>${esc(r.serie)}</SerieRPS><NumeroRPS>${r.numero}</NumeroRPS></ChaveRPS><TipoRPS>RPS</TipoRPS><DataEmissao>${r.dataEmissao}</DataEmissao><StatusRPS>N</StatusRPS><TributacaoRPS>T</TributacaoRPS><ValorDeducoes>0.00</ValorDeducoes><ValorPIS>${v(r.retencoes.pis)}</ValorPIS><ValorCOFINS>${v(r.retencoes.cofins)}</ValorCOFINS><ValorINSS>0.00</ValorINSS><ValorIR>0.00</ValorIR><ValorCSLL>${v(r.retencoes.csll)}</ValorCSLL><CodigoServico>${r.codigoServico}</CodigoServico><AliquotaServicos>${r.aliquota}</AliquotaServicos><ISSRetido>${r.issRetido ? "true" : "false"}</ISSRetido><CPFCNPJTomador>${tagDoc}</CPFCNPJTomador>${tt.im}${r.tomador.nome && doc ? `<RazaoSocialTomador>${esc(r.tomador.nome)}</RazaoSocialTomador>` : ""}${tt.end}${tt.email}<Discriminacao>${esc(r.discriminacao)}</Discriminacao><RetencaoPisCofins>${r.tipoRetencao}</RetencaoPisCofins><ValorFinalCobrado>${v(r.valor)}</ValorFinalCobrado><ValorIPI>0.00</ValorIPI><ExigibilidadeSuspensa>0</ExigibilidadeSuspensa><NBS>${r.nbs}</NBS><cLocPrestacao>${r.cLocPrestacao}</cLocPrestacao><IBSCBS><finNFSe>0</finNFSe><indFinal>${r.indFinal}</indFinal><cIndOp>${r.cIndOp}</cIndOp><indDest>0</indDest><valores><trib><gIBSCBS><cClassTrib>${r.cClassTrib}</cClassTrib></gIBSCBS></trib></valores></IBSCBS></RPS>`;
+ }
+ 
+ export function montarPedidoEnvio(cnpj: string, dataEmissao: string, xmlRps: string): string {
+diff --git a/src/lib/nfse/tomador.ts b/src/lib/nfse/tomador.ts
+new file mode 100644
+index 0000000..89d6822
+--- /dev/null
++++ b/src/lib/nfse/tomador.ts
+@@ -0,0 +1,36 @@
++/** Dados do tomador (endereço, IM) — módulo puro, usado no navegador e no servidor. Lança Error com mensagem para o usuário. */
++import { apenasDigitos, textoLivre } from "./util";
++import type { EnderecoTomador } from "./types";
++
++export const ENDERECO_VAZIO: EnderecoTomador = { cep: "", logradouro: "", numero: "", complemento: "", bairro: "", municipio: "", uf: "", codigoMunicipio: "" };
++
++/** Normaliza e limita aos tamanhos do XSD nacional (xLgr 255, nro 60, xCpl 156, xBairro 60). Devolve undefined se estiver tudo em branco. */
++export function normalizarEndereco(e: Partial<EnderecoTomador> | undefined | null): EnderecoTomador | undefined {
++  if (!e) return undefined;
++  const n: EnderecoTomador = {
++    cep: apenasDigitos(e.cep), logradouro: textoLivre(e.logradouro, 255), numero: textoLivre(e.numero, 60), complemento: textoLivre(e.complemento, 156),
++    bairro: textoLivre(e.bairro, 60), municipio: textoLivre(e.municipio, 60), uf: textoLivre(e.uf, 2).toUpperCase(), codigoMunicipio: apenasDigitos(e.codigoMunicipio),
++  };
++  if (!Object.values(n).some(Boolean)) return undefined;
++  if (n.cep && n.cep.length !== 8) throw new Error("CEP do tomador deve ter 8 dígitos.");
++  if (n.uf && !/^[A-Z]{2}$/.test(n.uf)) throw new Error("UF do tomador inválida.");
++  if (n.codigoMunicipio && n.codigoMunicipio.length !== 7) throw new Error("Código IBGE do município do tomador deve ter 7 dígitos.");
++  return n;
++}
++
++/** Campos que faltam para o Emissor Nacional (endNac exige município IBGE e CEP; xLgr e xBairro são obrigatórios). Vazio = ok. */
++export function faltasEnderecoNacional(e: EnderecoTomador | undefined): string[] {
++  if (!e) return [];
++  const f: string[] = [];
++  if (!e.cep) f.push("CEP");
++  if (!e.logradouro) f.push("logradouro");
++  if (!e.bairro) f.push("bairro");
++  if (!e.codigoMunicipio) f.push("município (código IBGE)");
++  return f;
++}
++
++export function normalizarInscricaoMunicipal(v: unknown): string {
++  const d = apenasDigitos(v);
++  if (d.length > 12) throw new Error("Inscrição municipal do tomador deve ter até 12 dígitos.");
++  return d;
++}
+diff --git a/src/lib/nfse/types.ts b/src/lib/nfse/types.ts
+index 2f21f1c..658ed7a 100644
+--- a/src/lib/nfse/types.ts
++++ b/src/lib/nfse/types.ts
+@@ -80,11 +80,18 @@ export interface Empresa {
+   ativo?: boolean;
+ }
+ 
++export interface EnderecoTomador {
++  cep: string; logradouro: string; numero: string; complemento: string; bairro: string; municipio: string; uf: string;
++  codigoMunicipio: string; // IBGE, 7 dígitos
++}
++
+ export interface TomadorNota {
+   cpfCnpj: string;
+   nome: string;
+   email?: string;
+   fone?: string;
++  inscricaoMunicipal?: string;
++  endereco?: EnderecoTomador;
+ }
+ 
+ export type StatusNota = "processando" | "autorizada" | "rejeitada" | "cancelada" | "erro" | "validada"; // validada = teste da Nota Paulistana (nenhuma NFS-e gerada)
+diff --git a/src/server/emissao-paulistana.ts b/src/server/emissao-paulistana.ts
+index 4ad9d16..988fd7f 100644
+--- a/src/server/emissao-paulistana.ts
++++ b/src/server/emissao-paulistana.ts
+@@ -73,7 +73,7 @@ export async function emitirNotaPaulistana(p: { escritorioId: string; empresaId:
+   const dados: DadosRps = {
+     inscricaoMunicipal: empresa.inscricaoMunicipal || "", serie: SERIE_RPS, numero: rps.numero, dataEmissao: agoraSaoPaulo().data,
+     issRetido: v.issRetido, valor: v.valor, codigoServico: v.codigoServico, aliquota: Number((v.aliquota / 100).toFixed(4)),
+-    tomador: { cpfCnpj: v.doc, nome: v.nome }, discriminacao: v.disc, retencoes: calcularRetencoes(v.valor, v.tipoRetencao), tipoRetencao: v.tipoRetencao,
++    tomador: { cpfCnpj: v.doc, nome: v.nome, email: v.email, inscricaoMunicipal: v.inscricaoMunicipal, endereco: v.endereco }, discriminacao: v.disc, retencoes: calcularRetencoes(v.valor, v.tipoRetencao), tipoRetencao: v.tipoRetencao,
+     nbs: v.nbs, cLocPrestacao: empresa.codigoMunicipio || COD_SP, cClassTrib: v.cClassTrib, cIndOp: v.cIndOp, indFinal: v.doc.length === 14 ? 0 : 1,
+   };
+   const r = await emitirRps({ cnpj: empresa.cnpj, rps: dados, cred, ambiente });
+diff --git a/src/server/emissao.ts b/src/server/emissao.ts
+index 2c34683..5c8d74c 100644
+--- a/src/server/emissao.ts
++++ b/src/server/emissao.ts
+@@ -9,6 +9,7 @@ import { nfseConfereComEntrada } from "@/lib/nfse/xml/confere";
+ import { normalizarErros } from "@/lib/nfse/providers/nacional/erros";
+ import { idContador, serieDaEmpresa } from "@/lib/nfse/numeracao";
+ import { montarIdDps } from "@/lib/nfse/layouts/dps-1.01";
++import { faltasEnderecoNacional, normalizarEndereco, normalizarInscricaoMunicipal } from "@/lib/nfse/tomador";
+ import { municipioPorIbge } from "@/lib/nfse/municipios";
+ import { servicoPorCodigo, restricaoServico } from "@/lib/nfse/servicos";
+ import { apenasDigitos, textoLivre, validarCpfCnpj } from "@/lib/nfse/util";
+@@ -38,9 +39,13 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
+   const mun = apenasDigitos(e.cTribMun);
+   if (mun && mun.length !== 3) throw new ApiError(400, "O código complementar municipal tem 3 dígitos.");
+   const dCompet = e.dCompet && /^\d{4}-\d{2}-\d{2}$/.test(e.dCompet) ? e.dCompet : undefined;
++  let endereco, inscricaoMunicipal;
++  try { endereco = normalizarEndereco(e.tomador?.endereco); inscricaoMunicipal = normalizarInscricaoMunicipal(e.tomador?.inscricaoMunicipal); } catch (err) { throw new ApiError(400, (err as Error).message); }
++  const faltas = faltasEnderecoNacional(endereco);
++  if (faltas.length) throw new ApiError(400, `Endereço do tomador incompleto: informe ${faltas.join(", ")} (ou deixe o endereço em branco).`);
+   return {
+     chaveIdempotencia: e.chaveIdempotencia,
+-    tomador: { cpfCnpj: doc, nome: textoLivre(e.tomador?.nome, 150), email: String(e.tomador?.email || "").trim().slice(0, 80), fone: apenasDigitos(e.tomador?.fone) },
++    tomador: { cpfCnpj: doc, nome: textoLivre(e.tomador?.nome, 150), email: String(e.tomador?.email || "").trim().slice(0, 80), fone: apenasDigitos(e.tomador?.fone), ...(inscricaoMunicipal ? { inscricaoMunicipal } : {}), ...(endereco ? { endereco } : {}) },
+     cTribNac: serv.c, cTribMun: mun, discriminacao: disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true, dCompet,
+   };
+ }
+diff --git a/tests/tomador.test.ts b/tests/tomador.test.ts
+new file mode 100644
+index 0000000..c5f5d47
+--- /dev/null
++++ b/tests/tomador.test.ts
+@@ -0,0 +1,70 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { EMPRESA } from "./helpers";
++import { montarDpsXml } from "../src/lib/nfse/layouts/dps-1.01";
++import { montarXmlRps, trechosTomador, type DadosRps } from "../src/lib/nfse/providers/paulistana/xml";
++import { validarEntrada } from "../src/lib/nfse/providers/paulistana/entrada";
++import { faltasEnderecoNacional, normalizarEndereco, normalizarInscricaoMunicipal } from "../src/lib/nfse/tomador";
++import type { EnderecoTomador } from "../src/lib/nfse/types";
++
++const END: EnderecoTomador = { cep: "04501-000", logradouro: "Avenida do Líbano & Cia", numero: "661", complemento: "Sala 2", bairro: "Ibirapuera", municipio: "São Paulo", uf: "sp", codigoMunicipio: "3550308" };
++const base = {
++  ambiente: "producao" as const, dhEmi: "2026-12-04T10:00:00-03:00", dCompet: "2026-12-04", nDPS: 5, incluirIM: false, cTribNac: "040101", cTribMun: "001",
++  discriminacao: "Consulta", valor: 200, issRetido: false, empresa: EMPRESA,
++};
++
++test("normalizarEndereco: limpa, maiúscula na UF, vazio vira undefined, valida CEP/IBGE", () => {
++  const n = normalizarEndereco(END)!;
++  assert.equal(n.cep, "04501000"); assert.equal(n.uf, "SP");
++  assert.equal(normalizarEndereco({ cep: "", logradouro: " " }), undefined);
++  assert.throws(() => normalizarEndereco({ cep: "123" }), /CEP/);
++  assert.throws(() => normalizarEndereco({ codigoMunicipio: "355" }), /IBGE/);
++  assert.throws(() => normalizarInscricaoMunicipal("1".repeat(13)), /12 dígitos/);
++});
++
++test("faltasEnderecoNacional: lista o que falta quando há endereço parcial", () => {
++  assert.deepEqual(faltasEnderecoNacional(undefined), []);
++  assert.deepEqual(faltasEnderecoNacional(normalizarEndereco(END)), []);
++  assert.deepEqual(faltasEnderecoNacional(normalizarEndereco({ logradouro: "Rua A" })), ["CEP", "bairro", "município (código IBGE)"]);
++});
++
++test("DPS nacional: <end><endNac> entre xNome e fone, IM antes do xNome, com escape e S/N", () => {
++  const e = normalizarEndereco(END)!;
++  const x = montarDpsXml({ ...base, tomador: { cpfCnpj: "36542025000164", nome: "Brq", fone: "11999998888", email: "a@b.c", inscricaoMunicipal: "12345678", endereco: e } });
++  assert.match(x, /<toma><CNPJ>36542025000164<\/CNPJ><IM>12345678<\/IM><xNome>Brq<\/xNome><end><endNac><cMun>3550308<\/cMun><CEP>04501000<\/CEP><\/endNac><xLgr>Avenida do Líbano &amp; Cia<\/xLgr><nro>661<\/nro><xCpl>Sala 2<\/xCpl><xBairro>Ibirapuera<\/xBairro><\/end><fone>11999998888<\/fone><email>a@b.c<\/email><\/toma>/);
++  const sn = montarDpsXml({ ...base, tomador: { cpfCnpj: "21407072811", nome: "Mario", endereco: { ...e, numero: "", complemento: "" } } });
++  assert.match(sn, /<nro>S\/N<\/nro><xBairro>/); assert.ok(!sn.includes("<xCpl>"));
++});
++
++test("DPS nacional: sem endereço (ou incompleto) não gera <end>", () => {
++  assert.ok(!montarDpsXml({ ...base, tomador: { cpfCnpj: "21407072811", nome: "Mario" } }).includes("<end>"));
++  assert.ok(!montarDpsXml({ ...base, tomador: { cpfCnpj: "21407072811", nome: "Mario", endereco: normalizarEndereco({ logradouro: "Rua A" }) } }).includes("<end>"));
++});
++
++const rps: DadosRps = {
++  inscricaoMunicipal: "12345678", serie: "NUCLE", numero: 5, dataEmissao: "2026-12-04", issRetido: false, valor: 200, codigoServico: "04030", aliquota: 0.02,
++  tomador: { cpfCnpj: "36542025000164", nome: "Brq" }, discriminacao: "Consulta", retencoes: { pis: 0, cofins: 0, csll: 0 }, tipoRetencao: "0",
++  nbs: "123012100", cLocPrestacao: "3550308", cClassTrib: "200029", cIndOp: "030101", indFinal: 0,
++};
++
++test("Paulistana: EnderecoTomador/EmailTomador/IM na ordem do XSD e truncados", () => {
++  const e = normalizarEndereco({ ...END, logradouro: "R".repeat(80), complemento: "C".repeat(50) })!;
++  const x = montarXmlRps({ ...rps, tomador: { ...rps.tomador, email: "x@y.z", inscricaoMunicipal: "98765432", endereco: e } }, "SIG");
++  assert.match(x, /<\/CPFCNPJTomador><InscricaoMunicipalTomador>98765432<\/InscricaoMunicipalTomador><RazaoSocialTomador>Brq<\/RazaoSocialTomador><EnderecoTomador><Logradouro>R{50}<\/Logradouro><NumeroEndereco>661<\/NumeroEndereco><ComplementoEndereco>C{30}<\/ComplementoEndereco><Bairro>Ibirapuera<\/Bairro><Cidade>3550308<\/Cidade><UF>SP<\/UF><CEP>04501000<\/CEP><\/EnderecoTomador><EmailTomador>x@y\.z<\/EmailTomador><Discriminacao>/);
++});
++
++test("Paulistana: sem dados extras o XML não muda; IM de tomador de outra UF é ignorada", () => {
++  const x = montarXmlRps(rps, "SIG");
++  assert.ok(!/EnderecoTomador|EmailTomador|InscricaoMunicipalTomador/.test(x));
++  const mg = trechosTomador({ ...rps.tomador, inscricaoMunicipal: "123", endereco: normalizarEndereco({ ...END, uf: "MG" }) });
++  assert.equal(mg.im, ""); assert.ok(mg.end.includes("<UF>MG</UF>"));
++});
++
++test("Paulistana validarEntrada repassa endereço, e-mail e IM normalizados", () => {
++  const emp = { ...EMPRESA, regime: "nao_optante", inscricaoMunicipal: "12345678" } as any;
++  const v = validarEntrada({
++    chaveIdempotencia: "abcdefghijklmnop1234", tomador: { cpfCnpj: "36542025000164", nome: "Brq", email: "x@y.z", inscricaoMunicipal: "1234", endereco: END }, cTribNac: "", discriminacao: "Consulta", valor: 200, issRetido: false,
++    paulistana: { codigoServico: "04030", aliquota: 2, tipoRetencao: "0", nbs: "123012100", cClassTrib: "200029", cIndOp: "030101" },
++  } as any, emp);
++  assert.equal(v.endereco?.cep, "04501000"); assert.equal(v.email, "x@y.z"); assert.equal(v.inscricaoMunicipal, "1234");
++});
