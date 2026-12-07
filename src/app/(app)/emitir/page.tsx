@@ -90,7 +90,7 @@ export default function Emitir() {
   }
   function aplicarCliente(c: any) { setT({ cpfCnpj: c.cpfCnpj || "", nome: c.nome || "", email: c.email || "", fone: c.telefone || "" }); setBusca(""); }
   async function consultarCnpj() {
-    try { const r = await api(`/api/consulta/cnpj?cnpj=${doc}`); setT((x) => ({ ...x, nome: r.razaoSocial || x.nome, email: x.email || r.email || "" })); } catch (e: any) { setErro(e.message); }
+    try { const r = await api(`/api/consulta/cnpj?cnpj=${doc}`); setT((x) => ({ ...x, nome: r.razaoSocial || x.nome, email: x.email || r.email || "" })); if (r.aviso) setErro(r.aviso); } catch (e: any) { setErro(e.message); }
   }
 
   async function emitir() {

@@ -26,6 +26,7 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
     try {
       const r = await api(`/api/consulta/cnpj?cnpj=${(d.cnpj || "").replace(/\D/g, "")}`);
       setD((x) => ({ ...x, razaoSocial: r.razaoSocial || x.razaoSocial, nomeFantasia: r.nomeFantasia || x.nomeFantasia, email: r.email || x.email, telefone: r.telefone || x.telefone, endereco: { ...(x.endereco || {}), ...r.endereco } }));
+      if (r.aviso) setErro(r.aviso);
     } catch (e: any) { setErro(e.message); } finally { setBuscando(false); }
   }
   async function buscarCep() {

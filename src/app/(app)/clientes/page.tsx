@@ -21,7 +21,7 @@ export default function Clientes() {
 
   async function buscarCnpj() {
     const d = edit!.cpfCnpj.replace(/\D/g, ""); if (d.length !== 14) return;
-    try { const r = await api(`/api/consulta/cnpj?cnpj=${d}`); setEdit((x) => ({ ...x!, nome: r.razaoSocial || x!.nome, email: x!.email || r.email || "", telefone: x!.telefone || r.telefone || "" })); } catch (e: any) { setErro(e.message); }
+    try { const r = await api(`/api/consulta/cnpj?cnpj=${d}`); setEdit((x) => ({ ...x!, nome: r.razaoSocial || x!.nome, email: x!.email || r.email || "", telefone: x!.telefone || r.telefone || "" })); setErro(r.aviso || ""); } catch (e: any) { setErro(e.message); }
   }
   async function salvar(e: React.FormEvent) {
     e.preventDefault(); setErro("");
