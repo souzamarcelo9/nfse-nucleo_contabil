@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { Search } from "lucide-react";
+import { BotaoLupa, CartaoCnpj, useConsultaCnpj, type DadosReceita } from "@/components/ConsultaCnpj";
 import { api } from "@/lib/api";
 import { Alerta, Campo } from "@/components/ui";
 import { mascaraCep, mascaraCpfCnpj } from "@/lib/formatos";
@@ -21,14 +21,8 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
   const setPau = (k: keyof ConfigPaulistana, v: any) => setD((x) => ({ ...x, paulistana: { ...cfgPau, ...(x.paulistana || {}), [k]: v } }));
   const setEnd = (k: string, v: string) => setD((x) => ({ ...x, endereco: { ...(x.endereco || {}), [k]: v } }));
 
-  async function buscarCnpj() {
-    setErro(""); setBuscando(true);
-    try {
-      const r = await api(`/api/consulta/cnpj?cnpj=${(d.cnpj || "").replace(/\D/g, "")}`);
-      setD((x) => ({ ...x, razaoSocial: r.razaoSocial || x.razaoSocial, nomeFantasia: r.nomeFantasia || x.nomeFantasia, email: r.email || x.email, telefone: r.telefone || x.telefone, endereco: { ...(x.endereco || {}), ...r.endereco } }));
-      if (r.aviso) setErro(r.aviso);
-    } catch (e: any) { setErro(e.message); } finally { setBuscando(false); }
-  }
+  const cnpjQ = useConsultaCnpj();
+  const usarDadosReceita = (r: DadosReceita) => { setD((x) => ({ ...x, razaoSocial: r.razaoSocial || x.razaoSocial, nomeFantasia: r.nomeFantasia || x.nomeFantasia, email: r.email || x.email, telefone: r.telefone || x.telefone, endereco: { ...(x.endereco || {}), ...r.endereco } })); cnpjQ.limpar(); };
   async function buscarCep() {
     try { const r = await api(`/api/consulta/cep?cep=${(d.endereco?.cep || "").replace(/\D/g, "")}`); setD((x) => ({ ...x, endereco: { ...(x.endereco || {}), ...r } })); } catch (e: any) { setErro(e.message); }
   }
@@ -49,10 +43,11 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
         <div className="grid sm:grid-cols-3 gap-4">
           <Campo rotulo="CNPJ" className="sm:col-span-1">
             <div className="flex gap-2">
-              <input className="input" required disabled={edicao} value={mascaraCpfCnpj(d.cnpj || "")} onChange={(e) => set("cnpj", e.target.value.replace(/\D/g, ""))} inputMode="numeric" />
-              {!edicao && <button type="button" className="btn-secondary !px-3" onClick={buscarCnpj} disabled={buscando} title="Preencher pelo CNPJ"><Search size={15} /></button>}
+              <input className="input" required disabled={edicao} value={mascaraCpfCnpj(d.cnpj || "")} onChange={(e) => { set("cnpj", e.target.value.replace(/\D/g, "")); if (!edicao) cnpjQ.aoDigitar(e.target.value); }} inputMode="numeric" />
+              {!edicao && <BotaoLupa carregando={cnpjQ.estado.carregando} desabilitado={(d.cnpj || "").replace(/\D/g, "").length !== 14} onClick={() => cnpjQ.buscar((d.cnpj || "").replace(/\D/g, ""))} />}
             </div>
           </Campo>
+          {!edicao && (cnpjQ.estado.carregando || cnpjQ.estado.dados || cnpjQ.estado.erro) && <div className="sm:col-span-3"><CartaoCnpj estado={cnpjQ.estado} onUsar={usarDadosReceita} onDescartar={cnpjQ.limpar} /></div>}
           <Campo rotulo="Razão social" className="sm:col-span-2"><input className="input" required value={d.razaoSocial || ""} onChange={(e) => set("razaoSocial", e.target.value)} /></Campo>
           <Campo rotulo="Nome fantasia"><input className="input" value={d.nomeFantasia || ""} onChange={(e) => set("nomeFantasia", e.target.value)} /></Campo>
           <Campo rotulo="Inscrição municipal (CCM)" dica="Só números. Se o município não exigir, deixe em branco."><input className="input" inputMode="numeric" value={d.inscricaoMunicipal || ""} onChange={(e) => set("inscricaoMunicipal", e.target.value.replace(/\D/g, ""))} /></Campo>

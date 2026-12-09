@@ -1,0 +1,389 @@
+diff --git a/src/app/(app)/clientes/page.tsx b/src/app/(app)/clientes/page.tsx
+index e21af05..9aa6f0f 100644
+--- a/src/app/(app)/clientes/page.tsx
++++ b/src/app/(app)/clientes/page.tsx
+@@ -1,5 +1,5 @@
+ "use client";
+-import { useMemo, useState } from "react";
++import { useMemo, useState, useEffect } from "react";
+ import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc } from "firebase/firestore";
+ import { Plus, Search, Trash2 } from "lucide-react";
+ import { useApp } from "@/context/AuthContext";
+@@ -10,6 +10,7 @@ import { Alerta, Campo, Carregando, Modal, Titulo, Vazio } from "@/components/ui
+ import { mascaraCpfCnpj } from "@/lib/formatos";
+ import { validarCpfCnpj } from "@/lib/nfse/util";
+ import { EnderecoCampos } from "@/components/EnderecoCampos";
++import { BotaoLupa, CartaoCnpj, useConsultaCnpj, type DadosReceita } from "@/components/ConsultaCnpj";
+ import { ENDERECO_VAZIO, normalizarEndereco, normalizarInscricaoMunicipal } from "@/lib/nfse/tomador";
+ import type { EnderecoTomador } from "@/lib/nfse/types";
+ 
+@@ -22,10 +23,9 @@ export default function Clientes() {
+   const [q, setQ] = useState(""); const [edit, setEdit] = useState<(typeof vazio & { id?: string }) | null>(null); const [erro, setErro] = useState(""); const [busy, setBusy] = useState(false);
+   const lista = useMemo(() => dados.filter((c) => { const s = q.trim().toLowerCase(); return !s || c.nome?.toLowerCase().includes(s) || (c.cpfCnpj || "").includes(s.replace(/\D/g, "") || "§"); }).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "pt-BR")), [dados, q]);
+ 
+-  async function buscarCnpj() {
+-    const d = edit!.cpfCnpj.replace(/\D/g, ""); if (d.length !== 14) return;
+-    try { const r = await api(`/api/consulta/cnpj?cnpj=${d}`); setEdit((x) => ({ ...x!, nome: r.razaoSocial || x!.nome, email: x!.email || r.email || "", telefone: x!.telefone || r.telefone || "", endereco: Object.values(x!.endereco).some(Boolean) ? x!.endereco : { ...ENDERECO_VAZIO, ...r.endereco } })); setErro(r.aviso || ""); } catch (e: any) { setErro(e.message); }
+-  }
++  const cnpjQ = useConsultaCnpj();
++  useEffect(() => { if (!edit) cnpjQ.limpar(); }, [edit === null]); // eslint-disable-line react-hooks/exhaustive-deps
++  const usarDadosReceita = (r: DadosReceita) => { setEdit((x) => ({ ...x!, nome: r.razaoSocial || x!.nome, email: r.email || x!.email, telefone: r.telefone || x!.telefone, endereco: { ...ENDERECO_VAZIO, ...r.endereco } })); cnpjQ.limpar(); };
+   async function salvar(e: React.FormEvent) {
+     e.preventDefault(); setErro("");
+     const d = edit!.cpfCnpj.replace(/\D/g, "");
+@@ -58,7 +58,10 @@ export default function Clientes() {
+       </div>
+       <Modal aberto={!!edit} onFechar={() => setEdit(null)} titulo={edit?.id ? "Editar cliente" : "Novo cliente"} largura="max-w-2xl">
+         {edit && <form onSubmit={salvar} className="space-y-4">
+-          <Campo rotulo="CPF / CNPJ"><input className="input" inputMode="numeric" value={mascaraCpfCnpj(edit.cpfCnpj)} onBlur={buscarCnpj} onChange={(e) => setEdit({ ...edit, cpfCnpj: e.target.value })} /></Campo>
++          <Campo rotulo="CPF / CNPJ" dica="Para CNPJ, digite o número: os dados da Receita são buscados sozinhos (ou clique na lupa).">
++            <div className="flex gap-2"><input className="input" inputMode="numeric" value={mascaraCpfCnpj(edit.cpfCnpj)} onChange={(e) => { setEdit({ ...edit, cpfCnpj: e.target.value }); cnpjQ.aoDigitar(e.target.value); }} />
++              <BotaoLupa carregando={cnpjQ.estado.carregando} desabilitado={edit.cpfCnpj.replace(/\D/g, "").length !== 14} onClick={() => cnpjQ.buscar(edit.cpfCnpj.replace(/\D/g, ""))} /></div></Campo>
++          <CartaoCnpj estado={cnpjQ.estado} onUsar={usarDadosReceita} onDescartar={cnpjQ.limpar} />
+           <Campo rotulo="Nome / razão social"><input className="input" required minLength={2} value={edit.nome} onChange={(e) => setEdit({ ...edit, nome: e.target.value })} /></Campo>
+           <div className="grid grid-cols-2 gap-3"><Campo rotulo="E-mail"><input className="input" type="email" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></Campo><Campo rotulo="Telefone"><input className="input" value={edit.telefone} onChange={(e) => setEdit({ ...edit, telefone: e.target.value })} /></Campo></div>
+           <Campo rotulo="Inscrição municipal (CCM)" dica="Só para tomador estabelecido em São Paulo. Opcional."><input className="input" inputMode="numeric" maxLength={12} value={edit.inscricaoMunicipal} onChange={(e) => setEdit({ ...edit, inscricaoMunicipal: e.target.value.replace(/\D/g, "") })} /></Campo>
+diff --git a/src/app/(app)/emitir/page.tsx b/src/app/(app)/emitir/page.tsx
+index 78137d6..0400669 100644
+--- a/src/app/(app)/emitir/page.tsx
++++ b/src/app/(app)/emitir/page.tsx
+@@ -16,6 +16,7 @@ import { AMBIENTES } from "@/lib/nfse/types";
+ import { DICAS_ERROS } from "@/lib/nfse/providers/nacional/erros";
+ import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
+ import { EnderecoCampos } from "@/components/EnderecoCampos";
++import { BotaoLupa, CartaoCnpj, useConsultaCnpj, type DadosReceita } from "@/components/ConsultaCnpj";
+ import { EventoCampos } from "@/components/EventoCampos";
+ import { EVENTO_VAZIO, eventoObrigatorio, normalizarEvento } from "@/lib/nfse/evento";
+ import { ENDERECO_VAZIO, faltasEnderecoNacional, normalizarEndereco } from "@/lib/nfse/tomador";
+@@ -114,10 +115,8 @@ export default function Emitir() {
+       } catch (e: any) { setConf({ tom: "erro", t: e.message }); }
+   }
+   function aplicarCliente(c: any) { setT({ cpfCnpj: c.cpfCnpj || "", nome: c.nome || "", email: c.email || "", fone: c.telefone || "", im: c.inscricaoMunicipal || "", end: { ...ENDERECO_VAZIO, ...(c.endereco || {}) } }); setBusca(""); }
+-  async function consultarCnpj() {
+-    try { const r = await api(`/api/consulta/cnpj?cnpj=${doc}`); setT((x) => ({ ...x, nome: r.razaoSocial || x.nome, email: x.email || r.email || "", end: Object.values(x.end).some(Boolean) ? x.end : { ...ENDERECO_VAZIO, ...r.endereco } })); if (r.aviso) setErro(r.aviso); } catch (e: any) { setErro(e.message); }
+-  }
+-
++  const cnpjQ = useConsultaCnpj();
++  const usarDadosReceita = (r: DadosReceita) => { setT((x) => ({ ...x, nome: r.razaoSocial || x.nome, email: r.email || x.email, fone: r.telefone || x.fone, end: { ...ENDERECO_VAZIO, ...r.endereco } })); cnpjQ.limpar(); };
+   async function emitir() {
+     setConfirmar(false); setBusy(true); setErro(""); setResultado(null);
+     try {
+@@ -151,7 +150,8 @@ export default function Emitir() {
+           <div className="relative"><Search size={15} className="absolute left-3 top-2.5 text-ink-300" /><input className="input !pl-9" placeholder="Buscar cliente cadastrado (nome ou CPF/CNPJ)" value={busca} onChange={(e) => setBusca(e.target.value)} />
+             {sugestoes.length > 0 && <ul className="absolute z-10 mt-1 w-full bg-white border border-black/10 rounded-lg shadow-lg">{sugestoes.map((c) => <li key={c.id}><button type="button" className="w-full text-left px-3 py-2 text-sm hover:bg-ink-50" onClick={() => aplicarCliente(c)}>{c.nome} <span className="text-xs text-ink-500">{mascaraCpfCnpj(c.cpfCnpj || "")}</span></button></li>)}</ul>}</div>
+           <div className="grid sm:grid-cols-3 gap-4">
+-            <Campo rotulo="CPF / CNPJ" dica="Em branco = tomador não identificado."><div className="flex gap-2"><input className="input" inputMode="numeric" value={mascaraCpfCnpj(t.cpfCnpj)} onChange={(e) => setT({ ...t, cpfCnpj: e.target.value })} />{doc.length === 14 && <button type="button" className="btn-secondary !px-3" onClick={consultarCnpj} title="Buscar razão social"><Search size={15} /></button>}</div></Campo>
++            <Campo rotulo="CPF / CNPJ" dica="Em branco = tomador não identificado."><div className="flex gap-2"><input className="input" inputMode="numeric" value={mascaraCpfCnpj(t.cpfCnpj)} onChange={(e) => { setT({ ...t, cpfCnpj: e.target.value }); cnpjQ.aoDigitar(e.target.value); }} />{doc.length === 14 && <BotaoLupa carregando={cnpjQ.estado.carregando} onClick={() => cnpjQ.buscar(doc)} />}</div></Campo>
++            {(cnpjQ.estado.carregando || cnpjQ.estado.dados || cnpjQ.estado.erro) && <div className="sm:col-span-3"><CartaoCnpj estado={cnpjQ.estado} onUsar={usarDadosReceita} onDescartar={cnpjQ.limpar} /></div>}
+             <Campo rotulo="Nome / razão social" className="sm:col-span-2"><input className="input" value={t.nome} onChange={(e) => setT({ ...t, nome: e.target.value })} /></Campo>
+             <Campo rotulo="E-mail"><input className="input" type="email" value={t.email} onChange={(e) => setT({ ...t, email: e.target.value })} /></Campo>
+             <Campo rotulo="Telefone"><input className="input" value={t.fone} onChange={(e) => setT({ ...t, fone: e.target.value })} /></Campo>
+diff --git a/src/components/ConsultaCnpj.tsx b/src/components/ConsultaCnpj.tsx
+new file mode 100644
+index 0000000..f3dca01
+--- /dev/null
++++ b/src/components/ConsultaCnpj.tsx
+@@ -0,0 +1,68 @@
++"use client";
++import { useCallback, useRef, useState } from "react";
++import { Search, Loader2 } from "lucide-react";
++import { api } from "@/lib/api";
++import { mascaraCep, mascaraCpfCnpj } from "@/lib/formatos";
++import { validarCnpj } from "@/lib/nfse/util";
++import type { EnderecoTomador } from "@/lib/nfse/types";
++
++export interface DadosReceita {
++  cnpj: string; razaoSocial: string; nomeFantasia: string; email: string; telefone: string; situacao: string; aviso: string; fonte: string; endereco: EnderecoTomador;
++}
++interface Estado { carregando: boolean; dados: DadosReceita | null; erro: string }
++
++/** Consulta de CNPJ com resultado visível ao lado do campo (e não no rodapé do formulário). */
++export function useConsultaCnpj() {
++  const [estado, setEstado] = useState<Estado>({ carregando: false, dados: null, erro: "" });
++  const ultimo = useRef("");
++  const buscar = useCallback(async (cnpjDigitos: string) => {
++    if (!validarCnpj(cnpjDigitos)) { setEstado({ carregando: false, dados: null, erro: "Informe um CNPJ válido (14 dígitos) para buscar." }); return; }
++    ultimo.current = cnpjDigitos;
++    setEstado({ carregando: true, dados: null, erro: "" });
++    try {
++      const r = await api<DadosReceita>(`/api/consulta/cnpj?cnpj=${cnpjDigitos}`);
++      if (ultimo.current === cnpjDigitos) setEstado({ carregando: false, dados: r, erro: "" });
++    } catch (e: any) {
++      if (ultimo.current === cnpjDigitos) setEstado({ carregando: false, dados: null, erro: e?.message || "Não foi possível consultar o CNPJ." });
++    }
++  }, []);
++  /** Chame a cada alteração do campo: busca sozinho quando o CNPJ fica completo e válido. */
++  const aoDigitar = useCallback((valor: string) => {
++    const d = valor.replace(/\D/g, "");
++    if (d.length === 14 && validarCnpj(d) && d !== ultimo.current) buscar(d);
++    else if (d.length < 14) { ultimo.current = ""; setEstado((s) => (s.dados || s.erro ? { carregando: false, dados: null, erro: "" } : s)); }
++  }, [buscar]);
++  const limpar = useCallback(() => { ultimo.current = ""; setEstado({ carregando: false, dados: null, erro: "" }); }, []);
++  return { estado, buscar, aoDigitar, limpar };
++}
++
++export function BotaoLupa({ onClick, carregando, desabilitado }: { onClick: () => void; carregando: boolean; desabilitado?: boolean }) {
++  return (
++    <button type="button" className="btn-secondary !px-3" onClick={onClick} disabled={carregando || desabilitado} title="Buscar dados do CNPJ na Receita" aria-label="Buscar CNPJ">
++      {carregando ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />}
++    </button>
++  );
++}
++
++export function CartaoCnpj({ estado, onUsar, onDescartar }: { estado: Estado; onUsar: (d: DadosReceita) => void; onDescartar: () => void }) {
++  if (estado.carregando) return <p className="text-sm text-ink-500 flex items-center gap-2"><Loader2 size={14} className="animate-spin" /> Consultando os dados do CNPJ…</p>;
++  if (estado.erro) return <p role="alert" className="text-sm rounded-lg bg-rose-50 border border-rose-200 text-rose-800 px-3 py-2">{estado.erro}</p>;
++  const d = estado.dados; if (!d) return null;
++  const e = d.endereco;
++  const linhaEnd = [e.logradouro, e.numero, e.complemento, e.bairro].filter(Boolean).join(", ");
++  const inativa = !!d.aviso;
++  return (
++    <div className={`rounded-lg border p-3 text-sm space-y-1 ${inativa ? "border-amber-300 bg-amber-50" : "border-brand-200 bg-brand-50/50"}`}>
++      <p className="font-medium text-brand-900">{d.razaoSocial}</p>
++      {d.nomeFantasia && <p className="text-ink-500">Fantasia: {d.nomeFantasia}</p>}
++      <p className="text-ink-500">{mascaraCpfCnpj(d.cnpj)}{d.situacao ? ` · Situação: ${d.situacao}` : ""}</p>
++      {(linhaEnd || e.municipio) && <p className="text-ink-500">{linhaEnd}{linhaEnd && " — "}{[e.municipio, e.uf].filter(Boolean).join("/")}{e.cep ? ` · CEP ${mascaraCep(e.cep)}` : ""}</p>}
++      {(d.email || d.telefone) && <p className="text-ink-500">{[d.email, d.telefone].filter(Boolean).join(" · ")}</p>}
++      {inativa && <p className="text-amber-800">{d.aviso}</p>}
++      <div className="flex gap-2 pt-1">
++        <button type="button" className="btn-primary !px-3 !py-1.5 text-xs" onClick={() => onUsar(d)}>Preencher com estes dados</button>
++        <button type="button" className="btn-secondary !px-3 !py-1.5 text-xs" onClick={onDescartar}>Descartar</button>
++      </div>
++    </div>
++  );
++}
+diff --git a/src/components/EmpresaForm.tsx b/src/components/EmpresaForm.tsx
+index d9d477a..1f456f1 100644
+--- a/src/components/EmpresaForm.tsx
++++ b/src/components/EmpresaForm.tsx
+@@ -1,6 +1,6 @@
+ "use client";
+ import { useState } from "react";
+-import { Search } from "lucide-react";
++import { BotaoLupa, CartaoCnpj, useConsultaCnpj, type DadosReceita } from "@/components/ConsultaCnpj";
+ import { api } from "@/lib/api";
+ import { Alerta, Campo } from "@/components/ui";
+ import { mascaraCep, mascaraCpfCnpj } from "@/lib/formatos";
+@@ -21,14 +21,8 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
+   const setPau = (k: keyof ConfigPaulistana, v: any) => setD((x) => ({ ...x, paulistana: { ...cfgPau, ...(x.paulistana || {}), [k]: v } }));
+   const setEnd = (k: string, v: string) => setD((x) => ({ ...x, endereco: { ...(x.endereco || {}), [k]: v } }));
+ 
+-  async function buscarCnpj() {
+-    setErro(""); setBuscando(true);
+-    try {
+-      const r = await api(`/api/consulta/cnpj?cnpj=${(d.cnpj || "").replace(/\D/g, "")}`);
+-      setD((x) => ({ ...x, razaoSocial: r.razaoSocial || x.razaoSocial, nomeFantasia: r.nomeFantasia || x.nomeFantasia, email: r.email || x.email, telefone: r.telefone || x.telefone, endereco: { ...(x.endereco || {}), ...r.endereco } }));
+-      if (r.aviso) setErro(r.aviso);
+-    } catch (e: any) { setErro(e.message); } finally { setBuscando(false); }
+-  }
++  const cnpjQ = useConsultaCnpj();
++  const usarDadosReceita = (r: DadosReceita) => { setD((x) => ({ ...x, razaoSocial: r.razaoSocial || x.razaoSocial, nomeFantasia: r.nomeFantasia || x.nomeFantasia, email: r.email || x.email, telefone: r.telefone || x.telefone, endereco: { ...(x.endereco || {}), ...r.endereco } })); cnpjQ.limpar(); };
+   async function buscarCep() {
+     try { const r = await api(`/api/consulta/cep?cep=${(d.endereco?.cep || "").replace(/\D/g, "")}`); setD((x) => ({ ...x, endereco: { ...(x.endereco || {}), ...r } })); } catch (e: any) { setErro(e.message); }
+   }
+@@ -49,10 +43,11 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
+         <div className="grid sm:grid-cols-3 gap-4">
+           <Campo rotulo="CNPJ" className="sm:col-span-1">
+             <div className="flex gap-2">
+-              <input className="input" required disabled={edicao} value={mascaraCpfCnpj(d.cnpj || "")} onChange={(e) => set("cnpj", e.target.value.replace(/\D/g, ""))} inputMode="numeric" />
+-              {!edicao && <button type="button" className="btn-secondary !px-3" onClick={buscarCnpj} disabled={buscando} title="Preencher pelo CNPJ"><Search size={15} /></button>}
++              <input className="input" required disabled={edicao} value={mascaraCpfCnpj(d.cnpj || "")} onChange={(e) => { set("cnpj", e.target.value.replace(/\D/g, "")); if (!edicao) cnpjQ.aoDigitar(e.target.value); }} inputMode="numeric" />
++              {!edicao && <BotaoLupa carregando={cnpjQ.estado.carregando} desabilitado={(d.cnpj || "").replace(/\D/g, "").length !== 14} onClick={() => cnpjQ.buscar((d.cnpj || "").replace(/\D/g, ""))} />}
+             </div>
+           </Campo>
++          {!edicao && (cnpjQ.estado.carregando || cnpjQ.estado.dados || cnpjQ.estado.erro) && <div className="sm:col-span-3"><CartaoCnpj estado={cnpjQ.estado} onUsar={usarDadosReceita} onDescartar={cnpjQ.limpar} /></div>}
+           <Campo rotulo="Razão social" className="sm:col-span-2"><input className="input" required value={d.razaoSocial || ""} onChange={(e) => set("razaoSocial", e.target.value)} /></Campo>
+           <Campo rotulo="Nome fantasia"><input className="input" value={d.nomeFantasia || ""} onChange={(e) => set("nomeFantasia", e.target.value)} /></Campo>
+           <Campo rotulo="Inscrição municipal (CCM)" dica="Só números. Se o município não exigir, deixe em branco."><input className="input" inputMode="numeric" value={d.inscricaoMunicipal || ""} onChange={(e) => set("inscricaoMunicipal", e.target.value.replace(/\D/g, ""))} /></Campo>
+diff --git a/src/lib/nfse/cnpj-consulta.ts b/src/lib/nfse/cnpj-consulta.ts
+index e6698ce..fdca4e9 100644
+--- a/src/lib/nfse/cnpj-consulta.ts
++++ b/src/lib/nfse/cnpj-consulta.ts
+@@ -2,27 +2,27 @@
+ import { apenasDigitos, validarCnpj } from "./util";
+ 
+ export type DadosCnpj = {
+-  cnpj: string; razaoSocial: string; nomeFantasia: string; email: string; telefone: string; situacao: string; fonte: "brasilapi" | "opencnpj";
++  cnpj: string; razaoSocial: string; nomeFantasia: string; email: string; telefone: string; situacao: string; fonte: "brasilapi" | "minhareceita" | "opencnpj" | "cnpjws" | "receitaws";
+   endereco: { cep: string; logradouro: string; numero: string; complemento: string; bairro: string; municipio: string; uf: string; codigoMunicipio: string };
+ };
+ 
+ const s = (v: unknown) => (v == null ? "" : String(v).trim());
+ const juntar = (...p: unknown[]) => p.map(s).filter(Boolean).join(" ");
+ 
+-export function normalizarBrasilApi(cnpj: string, d: any): DadosCnpj {
++export function normalizarBrasilApi(cnpj: string, d: any, fonte: DadosCnpj["fonte"] = "brasilapi"): DadosCnpj {
+   return {
+-    cnpj, fonte: "brasilapi", razaoSocial: s(d.razao_social), nomeFantasia: s(d.nome_fantasia), email: s(d.email), telefone: apenasDigitos(s(d.ddd_telefone_1)),
++    cnpj, fonte, razaoSocial: s(d.razao_social), nomeFantasia: s(d.nome_fantasia), email: s(d.email), telefone: apenasDigitos(s(d.ddd_telefone_1)),
+     situacao: s(d.descricao_situacao_cadastral),
+     endereco: { cep: apenasDigitos(s(d.cep)), logradouro: juntar(d.descricao_tipo_de_logradouro, d.logradouro), numero: s(d.numero), complemento: s(d.complemento), bairro: s(d.bairro), municipio: s(d.municipio), uf: s(d.uf), codigoMunicipio: d.codigo_municipio_ibge ? s(d.codigo_municipio_ibge) : "" },
+   };
+ }
+ 
+ /** OpenCNPJ: campos do estabelecimento ficam aninhados em `estabelecimento` (tolera também o formato plano). */
+-export function normalizarOpenCnpj(cnpj: string, d: any): DadosCnpj {
++export function normalizarOpenCnpj(cnpj: string, d: any, fonte: DadosCnpj["fonte"] = "opencnpj"): DadosCnpj {
+   const e = d?.estabelecimento || d || {};
+   const sit = s(e.situacao_cadastral);
+   return {
+-    cnpj, fonte: "opencnpj", razaoSocial: s(d?.razao_social || e.razao_social), nomeFantasia: s(e.nome_fantasia), email: s(e.email),
++    cnpj, fonte, razaoSocial: s(d?.razao_social || e.razao_social), nomeFantasia: s(e.nome_fantasia), email: s(e.email),
+     telefone: apenasDigitos(s(e.ddd1) + s(e.telefone1)),
+     situacao: sit,
+     endereco: {
+@@ -39,30 +39,88 @@ export function situacaoInativa(situacao: string): boolean {
+   return !(t === "ativa" || t === "02" || t === "2");
+ }
+ 
++/** ReceitaWS: formato plano (nome, fantasia, logradouro, municipio, uf...). Não traz o código IBGE. */
++export function normalizarReceitaWs(cnpj: string, d: any): DadosCnpj {
++  return {
++    cnpj, fonte: "receitaws", razaoSocial: s(d.nome), nomeFantasia: s(d.fantasia), email: s(d.email), telefone: apenasDigitos(s(d.telefone).split("/")[0]),
++    situacao: s(d.situacao),
++    endereco: { cep: apenasDigitos(s(d.cep)), logradouro: s(d.logradouro), numero: s(d.numero), complemento: s(d.complemento), bairro: s(d.bairro), municipio: s(d.municipio), uf: s(d.uf), codigoMunicipio: "" },
++  };
++}
++
+ type Fetcher = (url: string, init?: any) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
+ 
+ export class CnpjNaoEncontrado extends Error {}
+ export class CnpjIndisponivel extends Error {}
+ 
+-/** Tenta a BrasilAPI e, se falhar (rede, 5xx, 429), o OpenCNPJ. 404 em ambas = não encontrado. */
+-export async function consultarCnpj(cnpjEntrada: string, f: Fetcher = fetch as any, timeoutMs = 8000): Promise<DadosCnpj> {
++interface Fonte { nome: string; url: (c: string) => string; norm: (c: string, d: any) => DadosCnpj }
++const FONTES_PRINCIPAIS: Fonte[] = [
++  { nome: "BrasilAPI", url: (c) => `https://brasilapi.com.br/api/cnpj/v1/${c}`, norm: (c, d) => normalizarBrasilApi(c, d) },
++  { nome: "Minha Receita", url: (c) => `https://minhareceita.org/${c}`, norm: (c, d) => normalizarBrasilApi(c, d, "minhareceita") },
++  { nome: "OpenCNPJ", url: (c) => `https://api.opencnpj.com.br/${c}`, norm: (c, d) => normalizarOpenCnpj(c, d) },
++];
++// Limite baixo no plano grátis (3 consultas/min): só entram se as principais falharem.
++const FONTES_RESERVA: Fonte[] = [
++  { nome: "CNPJ.ws", url: (c) => `https://publica.cnpj.ws/cnpj/${c}`, norm: (c, d) => normalizarOpenCnpj(c, d, "cnpjws") },
++  { nome: "ReceitaWS", url: (c) => `https://receitaws.com.br/v1/cnpj/${c}`, norm: (c, d) => (d?.status === "ERROR" ? ({ razaoSocial: "" } as DadosCnpj) : normalizarReceitaWs(c, d)) },
++];
++
++type Tentativa = { nome: string; dados?: DadosCnpj; status: string; naoEncontrado?: boolean };
++
++async function tentar(f: Fetcher, fonte: Fonte, cnpj: string, timeoutMs: number): Promise<Tentativa> {
++  try {
++    const r = await f(fonte.url(cnpj), { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
++    if (r.status === 404) return { nome: fonte.nome, status: "não encontrado", naoEncontrado: true };
++    if (!r.ok) return { nome: fonte.nome, status: `HTTP ${r.status}` };
++    const dados = fonte.norm(cnpj, await r.json());
++    return dados.razaoSocial ? { nome: fonte.nome, dados, status: "ok" } : { nome: fonte.nome, status: "resposta sem dados" };
++  } catch (e: any) {
++    return { nome: fonte.nome, status: e?.name === "TimeoutError" || e?.name === "AbortError" ? "tempo esgotado" : "sem conexão" };
++  }
++}
++
++/** Primeira resposta válida entre as fontes (consultadas em paralelo), ou null com o resultado de todas. */
++async function primeiraValida(f: Fetcher, fontes: Fonte[], cnpj: string, timeoutMs: number): Promise<{ dados?: DadosCnpj; tentativas: Tentativa[] }> {
++  const tentativas: Tentativa[] = [];
++  return new Promise((resolve) => {
++    let pendentes = fontes.length, resolvido = false;
++    for (const fonte of fontes) {
++      tentar(f, fonte, cnpj, timeoutMs).then((t) => {
++        tentativas.push(t); pendentes--;
++        if (!resolvido && t.dados) { resolvido = true; resolve({ dados: t.dados, tentativas }); }
++        else if (pendentes === 0 && !resolvido) resolve({ tentativas });
++      });
++    }
++  });
++}
++
++/** Completa o código IBGE do município pelo CEP (ViaCEP) quando a fonte não o traz. Falhas são ignoradas. */
++async function completarIbge(d: DadosCnpj, f: Fetcher): Promise<DadosCnpj> {
++  if (d.endereco.codigoMunicipio || d.endereco.cep.length !== 8) return d;
++  try {
++    const r = await f(`https://viacep.com.br/ws/${d.endereco.cep}/json/`, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(5000) });
++    const j = r.ok ? await r.json() : null;
++    const ibge = apenasDigitos(s(j?.ibge));
++    if (ibge.length === 7) return { ...d, endereco: { ...d.endereco, codigoMunicipio: ibge } };
++  } catch { /* segue sem o código: o usuário pode preencher pelo CEP */ }
++  return d;
++}
++
++/** Consulta em fontes públicas gratuitas: BrasilAPI, Minha Receita e OpenCNPJ em paralelo; CNPJ.ws e ReceitaWS de reserva.
++ * Duas fontes dizendo 404 = não encontrado. Se tudo falhar, a mensagem informa o que cada fonte respondeu. */
++export async function consultarCnpj(cnpjEntrada: string, f: Fetcher = fetch as any, timeoutMs = 7000): Promise<DadosCnpj> {
+   const cnpj = apenasDigitos(cnpjEntrada);
+   if (!validarCnpj(cnpj)) throw new Error("CNPJ inválido.");
+-  const fontes: { url: string; norm: (c: string, d: any) => DadosCnpj }[] = [
+-    { url: `https://brasilapi.com.br/api/cnpj/v1/${cnpj}`, norm: normalizarBrasilApi },
+-    { url: `https://api.opencnpj.com.br/${cnpj}`, norm: normalizarOpenCnpj },
+-  ];
+-  let todas404 = true;
+-  for (const fonte of fontes) {
+-    try {
+-      const r = await f(fonte.url, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(timeoutMs) });
+-      if (r.status === 404) continue;
+-      todas404 = false;
+-      if (!r.ok) continue;
+-      const dados = fonte.norm(cnpj, await r.json());
+-      if (dados.razaoSocial) return dados;
+-    } catch { todas404 = false; }
++  const a = await primeiraValida(f, FONTES_PRINCIPAIS, cnpj, timeoutMs);
++  if (a.dados) return completarIbge(a.dados, f);
++  const tent = [...a.tentativas];
++  if (tent.filter((t) => t.naoEncontrado).length < 2) {
++    for (const fonte of FONTES_RESERVA) {
++      const t = await tentar(f, fonte, cnpj, timeoutMs);
++      tent.push(t);
++      if (t.dados) return completarIbge(t.dados, f);
++    }
+   }
+-  if (todas404) throw new CnpjNaoEncontrado("CNPJ não encontrado.");
+-  throw new CnpjIndisponivel("Consulta de CNPJ indisponível no momento. Preencha manualmente.");
++  if (tent.filter((t) => t.naoEncontrado).length >= 2) throw new CnpjNaoEncontrado("CNPJ não encontrado na base da Receita. Confira os números (empresas abertas há poucos dias ainda podem não constar).");
++  throw new CnpjIndisponivel(`Consulta de CNPJ indisponível agora. Preencha manualmente. (${tent.map((t) => `${t.nome}: ${t.status}`).join(" · ")})`);
+ }
+diff --git a/tests/cnpj-consulta.test.ts b/tests/cnpj-consulta.test.ts
+index f59082c..965fb86 100644
+--- a/tests/cnpj-consulta.test.ts
++++ b/tests/cnpj-consulta.test.ts
+@@ -15,20 +15,34 @@ test("normaliza OpenCNPJ (aninhado)", () => {
+   const d = normalizarOpenCnpj(CNPJ, oc);
+   assert.equal(d.razaoSocial, "NUCLEO LTDA"); assert.equal(d.endereco.municipio, "São Paulo"); assert.equal(d.endereco.uf, "SP"); assert.equal(d.endereco.codigoMunicipio, "3550308"); assert.equal(d.telefone, "1133334444");
+ });
+-test("usa BrasilAPI quando responde", async () => {
+-  const urls: string[] = [];
+-  const d = await consultarCnpj(CNPJ, async (u) => { urls.push(u); return resp(200, br) as any; });
+-  assert.equal(d.fonte, "brasilapi"); assert.equal(urls.length, 1);
++const host = (u: string) => new URL(u).host;
++test("usa a primeira fonte que responde (consultas em paralelo)", async () => {
++  const d = await consultarCnpj(CNPJ, async (u) => (host(u) === "brasilapi.com.br" ? (resp(200, br) as any) : (resp(500) as any)));
++  assert.equal(d.fonte, "brasilapi");
+ });
+-test("cai para OpenCNPJ quando BrasilAPI falha (500/429/rede)", async () => {
++test("se BrasilAPI e Minha Receita falham, o OpenCNPJ atende (500/429/rede)", async () => {
+   for (const falha of [() => resp(500), () => resp(429), () => { throw new Error("rede"); }]) {
+-    const d = await consultarCnpj(CNPJ, async (u) => (u.includes("brasilapi") ? (falha() as any) : (resp(200, oc) as any)));
++    const d = await consultarCnpj(CNPJ, async (u) => (host(u) === "api.opencnpj.com.br" ? (resp(200, oc) as any) : host(u) === "viacep.com.br" ? (resp(404) as any) : (falha() as any)));
+     assert.equal(d.fonte, "opencnpj");
+   }
+ });
+-test("404 nas duas = não encontrado; falha mista = indisponível", async () => {
+-  await assert.rejects(consultarCnpj(CNPJ, async () => resp(404) as any), /não encontrado/);
+-  await assert.rejects(consultarCnpj(CNPJ, async (u) => (u.includes("brasilapi") ? resp(404) : resp(500)) as any), /indisponível/);
++test("reserva: CNPJ.ws e ReceitaWS só entram quando as três principais falham", async () => {
++  const visitados: string[] = [];
++  const rw = { status: "OK", nome: "NUCLEO LTDA", fantasia: "Núcleo", situacao: "ATIVA", logradouro: "RUA DAS FLORES", numero: "10", bairro: "TUCURUVI", municipio: "SAO PAULO", uf: "SP", cep: "02.304-000", email: "a@b.c", telefone: "(11) 3333-4444/ (11) 2222-1111" };
++  const d = await consultarCnpj(CNPJ, async (u) => {
++    visitados.push(host(u));
++    if (host(u) === "receitaws.com.br") return resp(200, rw) as any;
++    if (host(u) === "viacep.com.br") return resp(200, { ibge: "3550308" }) as any;
++    return resp(503) as any;
++  });
++  assert.equal(d.fonte, "receitaws"); assert.equal(d.telefone, "1133334444"); assert.equal(d.endereco.cep, "02304000");
++  assert.equal(d.endereco.codigoMunicipio, "3550308"); // completado pelo CEP (ViaCEP)
++  assert.ok(visitados.includes("publica.cnpj.ws"));
++});
++test("duas fontes com 404 = não encontrado; senão a mensagem lista o que cada fonte respondeu", async () => {
++  await assert.rejects(consultarCnpj(CNPJ, async () => resp(404) as any), /não encontrado/i);
++  await assert.rejects(consultarCnpj(CNPJ, async (u) => (host(u) === "brasilapi.com.br" ? resp(403) : resp(500)) as any), /indisponível.*BrasilAPI: HTTP 403.*OpenCNPJ: HTTP 500/);
++  await assert.rejects(consultarCnpj(CNPJ, async () => { throw new Error("rede"); }), /sem conexão/);
+ });
+ test("CNPJ inválido nem chama a rede", async () => {
+   await assert.rejects(consultarCnpj("123", async () => { throw new Error("não devia chamar"); }), /inválido/);

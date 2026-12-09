@@ -16,6 +16,7 @@ import { AMBIENTES } from "@/lib/nfse/types";
 import { DICAS_ERROS } from "@/lib/nfse/providers/nacional/erros";
 import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
 import { EnderecoCampos } from "@/components/EnderecoCampos";
+import { BotaoLupa, CartaoCnpj, useConsultaCnpj, type DadosReceita } from "@/components/ConsultaCnpj";
 import { EventoCampos } from "@/components/EventoCampos";
 import { EVENTO_VAZIO, eventoObrigatorio, normalizarEvento } from "@/lib/nfse/evento";
 import { ENDERECO_VAZIO, faltasEnderecoNacional, normalizarEndereco } from "@/lib/nfse/tomador";
@@ -114,10 +115,8 @@ export default function Emitir() {
       } catch (e: any) { setConf({ tom: "erro", t: e.message }); }
   }
   function aplicarCliente(c: any) { setT({ cpfCnpj: c.cpfCnpj || "", nome: c.nome || "", email: c.email || "", fone: c.telefone || "", im: c.inscricaoMunicipal || "", end: { ...ENDERECO_VAZIO, ...(c.endereco || {}) } }); setBusca(""); }
-  async function consultarCnpj() {
-    try { const r = await api(`/api/consulta/cnpj?cnpj=${doc}`); setT((x) => ({ ...x, nome: r.razaoSocial || x.nome, email: x.email || r.email || "", end: Object.values(x.end).some(Boolean) ? x.end : { ...ENDERECO_VAZIO, ...r.endereco } })); if (r.aviso) setErro(r.aviso); } catch (e: any) { setErro(e.message); }
-  }
-
+  const cnpjQ = useConsultaCnpj();
+  const usarDadosReceita = (r: DadosReceita) => { setT((x) => ({ ...x, nome: r.razaoSocial || x.nome, email: r.email || x.email, fone: r.telefone || x.fone, end: { ...ENDERECO_VAZIO, ...r.endereco } })); cnpjQ.limpar(); };
   async function emitir() {
     setConfirmar(false); setBusy(true); setErro(""); setResultado(null);
     try {
@@ -151,7 +150,8 @@ export default function Emitir() {
           <div className="relative"><Search size={15} className="absolute left-3 top-2.5 text-ink-300" /><input className="input !pl-9" placeholder="Buscar cliente cadastrado (nome ou CPF/CNPJ)" value={busca} onChange={(e) => setBusca(e.target.value)} />
             {sugestoes.length > 0 && <ul className="absolute z-10 mt-1 w-full bg-white border border-black/10 rounded-lg shadow-lg">{sugestoes.map((c) => <li key={c.id}><button type="button" className="w-full text-left px-3 py-2 text-sm hover:bg-ink-50" onClick={() => aplicarCliente(c)}>{c.nome} <span className="text-xs text-ink-500">{mascaraCpfCnpj(c.cpfCnpj || "")}</span></button></li>)}</ul>}</div>
           <div className="grid sm:grid-cols-3 gap-4">
-            <Campo rotulo="CPF / CNPJ" dica="Em branco = tomador não identificado."><div className="flex gap-2"><input className="input" inputMode="numeric" value={mascaraCpfCnpj(t.cpfCnpj)} onChange={(e) => setT({ ...t, cpfCnpj: e.target.value })} />{doc.length === 14 && <button type="button" className="btn-secondary !px-3" onClick={consultarCnpj} title="Buscar razão social"><Search size={15} /></button>}</div></Campo>
+            <Campo rotulo="CPF / CNPJ" dica="Em branco = tomador não identificado."><div className="flex gap-2"><input className="input" inputMode="numeric" value={mascaraCpfCnpj(t.cpfCnpj)} onChange={(e) => { setT({ ...t, cpfCnpj: e.target.value }); cnpjQ.aoDigitar(e.target.value); }} />{doc.length === 14 && <BotaoLupa carregando={cnpjQ.estado.carregando} onClick={() => cnpjQ.buscar(doc)} />}</div></Campo>
+            {(cnpjQ.estado.carregando || cnpjQ.estado.dados || cnpjQ.estado.erro) && <div className="sm:col-span-3"><CartaoCnpj estado={cnpjQ.estado} onUsar={usarDadosReceita} onDescartar={cnpjQ.limpar} /></div>}
             <Campo rotulo="Nome / razão social" className="sm:col-span-2"><input className="input" value={t.nome} onChange={(e) => setT({ ...t, nome: e.target.value })} /></Campo>
             <Campo rotulo="E-mail"><input className="input" type="email" value={t.email} onChange={(e) => setT({ ...t, email: e.target.value })} /></Campo>
             <Campo rotulo="Telefone"><input className="input" value={t.fone} onChange={(e) => setT({ ...t, fone: e.target.value })} /></Campo>

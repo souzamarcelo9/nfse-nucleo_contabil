@@ -1,5 +1,5 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc } from "firebase/firestore";
 import { Plus, Search, Trash2 } from "lucide-react";
 import { useApp } from "@/context/AuthContext";
@@ -10,6 +10,7 @@ import { Alerta, Campo, Carregando, Modal, Titulo, Vazio } from "@/components/ui
 import { mascaraCpfCnpj } from "@/lib/formatos";
 import { validarCpfCnpj } from "@/lib/nfse/util";
 import { EnderecoCampos } from "@/components/EnderecoCampos";
+import { BotaoLupa, CartaoCnpj, useConsultaCnpj, type DadosReceita } from "@/components/ConsultaCnpj";
 import { ENDERECO_VAZIO, normalizarEndereco, normalizarInscricaoMunicipal } from "@/lib/nfse/tomador";
 import type { EnderecoTomador } from "@/lib/nfse/types";
 
@@ -22,10 +23,9 @@ export default function Clientes() {
   const [q, setQ] = useState(""); const [edit, setEdit] = useState<(typeof vazio & { id?: string }) | null>(null); const [erro, setErro] = useState(""); const [busy, setBusy] = useState(false);
   const lista = useMemo(() => dados.filter((c) => { const s = q.trim().toLowerCase(); return !s || c.nome?.toLowerCase().includes(s) || (c.cpfCnpj || "").includes(s.replace(/\D/g, "") || "§"); }).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "pt-BR")), [dados, q]);
 
-  async function buscarCnpj() {
-    const d = edit!.cpfCnpj.replace(/\D/g, ""); if (d.length !== 14) return;
-    try { const r = await api(`/api/consulta/cnpj?cnpj=${d}`); setEdit((x) => ({ ...x!, nome: r.razaoSocial || x!.nome, email: x!.email || r.email || "", telefone: x!.telefone || r.telefone || "", endereco: Object.values(x!.endereco).some(Boolean) ? x!.endereco : { ...ENDERECO_VAZIO, ...r.endereco } })); setErro(r.aviso || ""); } catch (e: any) { setErro(e.message); }
-  }
+  const cnpjQ = useConsultaCnpj();
+  useEffect(() => { if (!edit) cnpjQ.limpar(); }, [edit === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  const usarDadosReceita = (r: DadosReceita) => { setEdit((x) => ({ ...x!, nome: r.razaoSocial || x!.nome, email: r.email || x!.email, telefone: r.telefone || x!.telefone, endereco: { ...ENDERECO_VAZIO, ...r.endereco } })); cnpjQ.limpar(); };
   async function salvar(e: React.FormEvent) {
     e.preventDefault(); setErro("");
     const d = edit!.cpfCnpj.replace(/\D/g, "");
@@ -58,7 +58,10 @@ export default function Clientes() {
       </div>
       <Modal aberto={!!edit} onFechar={() => setEdit(null)} titulo={edit?.id ? "Editar cliente" : "Novo cliente"} largura="max-w-2xl">
         {edit && <form onSubmit={salvar} className="space-y-4">
-          <Campo rotulo="CPF / CNPJ"><input className="input" inputMode="numeric" value={mascaraCpfCnpj(edit.cpfCnpj)} onBlur={buscarCnpj} onChange={(e) => setEdit({ ...edit, cpfCnpj: e.target.value })} /></Campo>
+          <Campo rotulo="CPF / CNPJ" dica="Para CNPJ, digite o número: os dados da Receita são buscados sozinhos (ou clique na lupa).">
+            <div className="flex gap-2"><input className="input" inputMode="numeric" value={mascaraCpfCnpj(edit.cpfCnpj)} onChange={(e) => { setEdit({ ...edit, cpfCnpj: e.target.value }); cnpjQ.aoDigitar(e.target.value); }} />
+              <BotaoLupa carregando={cnpjQ.estado.carregando} desabilitado={edit.cpfCnpj.replace(/\D/g, "").length !== 14} onClick={() => cnpjQ.buscar(edit.cpfCnpj.replace(/\D/g, ""))} /></div></Campo>
+          <CartaoCnpj estado={cnpjQ.estado} onUsar={usarDadosReceita} onDescartar={cnpjQ.limpar} />
           <Campo rotulo="Nome / razão social"><input className="input" required minLength={2} value={edit.nome} onChange={(e) => setEdit({ ...edit, nome: e.target.value })} /></Campo>
           <div className="grid grid-cols-2 gap-3"><Campo rotulo="E-mail"><input className="input" type="email" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></Campo><Campo rotulo="Telefone"><input className="input" value={edit.telefone} onChange={(e) => setEdit({ ...edit, telefone: e.target.value })} /></Campo></div>
           <Campo rotulo="Inscrição municipal (CCM)" dica="Só para tomador estabelecido em São Paulo. Opcional."><input className="input" inputMode="numeric" maxLength={12} value={edit.inscricaoMunicipal} onChange={(e) => setEdit({ ...edit, inscricaoMunicipal: e.target.value.replace(/\D/g, "") })} /></Campo>
