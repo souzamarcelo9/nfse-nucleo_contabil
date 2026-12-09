@@ -69,7 +69,9 @@ export interface Empresa {
   ambiente: Ambiente;
   serieDps?: string; // série da DPS (1–49999). Cada série tem numeração própria.
   cTribNacPadrao?: string;
-  cTribMunPadrao?: string;
+  cTribMunPadrao?: string; // opcional: o código complementar só é exigido por alguns municípios/serviços
+  /** Aprendido na última emissão aceita, por serviço (chave "s" + cTribNac, ex.: s040101). Vazio = emitiu sem código. */
+  cTribMunUsado?: Record<string, string>;
   servicosFavoritos?: ServicoFavorito[];
   certificado?: CertificadoMeta;
   // Aprendidos automaticamente na primeira emissão aceita:

@@ -48,7 +48,7 @@ export function resumirErros(erros: unknown, http?: number): string {
 /** Dicas em português para os erros mais comuns (mostradas ao lado do erro oficial). */
 export const DICAS_ERROS: Record<string, string> = {
   E0312: "O município não administra este código de tributação nacional nesta competência. Confira o serviço e o código complementar municipal da empresa.",
-  E0314: "O código complementar municipal não existe para este serviço. Escolha um dos códigos listados para o serviço (ex.: 001).",
+  E0314: "O código complementar municipal informado não existe para este serviço neste município. Na emissão, use \"Ver códigos do município\" para escolher um código válido — ou deixe o campo em branco, pois ele é opcional no leiaute.",
   E0120: "O município não exige inscrição municipal para este contribuinte no Sistema Nacional — o sistema reenvia sem ela automaticamente.",
   E0617: "Este município está ativo no Sistema Nacional e define a alíquota do ISS sozinho: deixe o campo \"Alíquota do ISS\" em branco no cadastro da empresa.",
   E0619: "Para este prestador o município não define a alíquota: informe a alíquota do ISS (%) no cadastro da empresa (confirme com o contador).",

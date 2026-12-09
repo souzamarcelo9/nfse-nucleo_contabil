@@ -32,6 +32,8 @@ export default function Emitir() {
   const [t, setT] = useState<{ cpfCnpj: string; nome: string; email: string; fone: string; im: string; end: EnderecoTomador }>({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } });
   const [serv, setServ] = useState<ServicoNacional | null>(null);
   const [ev, setEv] = useState<AtvEvento>({ ...EVENTO_VAZIO });
+  const [codigos, setCodigos] = useState<{ lista: { c: string; aliquota: number | null }[]; parcial: boolean; doCache: boolean } | null>(null);
+  const [buscandoCodigos, setBuscandoCodigos] = useState(false);
   const [cTribMun, setCTribMun] = useState<string | null>(null);
   const [disc, setDisc] = useState(""); const [valor, setValor] = useState(""); const [issRetido, setIssRetido] = useState(false);
   const [dCompet, setDCompet] = useState(hojeSaoPaulo());
@@ -60,7 +62,7 @@ export default function Emitir() {
     if (empresa.emissor === "paulistana") setPau({ codigoServico: c?.codigoServico || "", aliquota: String(c?.aliquota ?? 2), nbs: c?.nbs || "", cClassTrib: c?.cClassTrib || "", cIndOp: c?.cIndOp || "" });
   }
   const ePau = empresa?.emissor === "paulistana";
-  const mun = cTribMun ?? empresa?.cTribMunPadrao ?? "";
+  const mun = cTribMun ?? (serv ? empresa?.cTribMunUsado?.[`s${serv.c}`] : undefined) ?? empresa?.cTribMunPadrao ?? "";
   const sugestoes = useMemo(() => {
     const q = busca.trim().toLowerCase(); if (q.length < 2) return [];
     return clientes.dados.filter((c) => (c.nome || "").toLowerCase().includes(q) || (c.cpfCnpj || "").includes(q.replace(/\D/g, "") || "§")).slice(0, 6);
@@ -88,11 +90,19 @@ export default function Emitir() {
       if (eventoObrigatorio(serv)) { try { normalizarEvento(ev); } catch (e: any) { return e.message; } }
       return "";
     },
-    () => (valorNum > 0 && disc.trim() && (ePau || /^\d{3}$/.test(mun)) ? "" : ePau ? "Informe o valor e a discriminação." : "Informe valor, discriminação e o código complementar (3 dígitos)."),
+    () => (valorNum > 0 && disc.trim() && (ePau || mun === "" || /^\d{3}$/.test(mun)) ? "" : ePau ? "Informe o valor e a discriminação." : "Informe valor e discriminação. O código complementar, se usado, tem 3 dígitos."),
     () => "",
   ];
   function avancar() { const m = valida[passo](); if (m) return setErro(m); setErro(""); setPasso((p) => p + 1); }
 
+  async function verCodigos(atualizar = false) {
+    if (!serv) return; setCodigos(null); setBuscandoCodigos(true); setConf(null);
+    try {
+      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/codigos`, { corpo: { cTribNac: serv.c, atualizar } });
+      setCodigos({ lista: r.codigos, parcial: r.parcial, doCache: r.doCache });
+      if (r.codigos.length === 0 && !r.parcial) setConf({ tom: "aviso", t: "O município não retornou códigos complementares para este serviço. Deixe o campo em branco." });
+    } catch (e: any) { setConf({ tom: "erro", t: e.message }); } finally { setBuscandoCodigos(false); }
+  }
   async function conferir() {
     if (!serv) return; setConf(null);
     try {
@@ -170,7 +180,7 @@ export default function Emitir() {
         {passo === 1 && !ePau && (<>
           <h2 className="font-semibold text-brand-900">Serviço prestado</h2>
           {serv && <div className="rounded-lg bg-brand-50 border border-brand-100 p-3 text-sm"><span className="font-mono text-xs text-brand-800">{formatarCodigoServico(serv.c)}</span> — {serv.d}</div>}
-          <ServicoPicker selecionado={serv?.c} favoritos={empresa.servicosFavoritos} onEscolher={(s) => { setServ(s); setConf(null); }}
+          <ServicoPicker selecionado={serv?.c} favoritos={empresa.servicosFavoritos} onEscolher={(s) => { setServ(s); setCTribMun(null); setCodigos(null); setConf(null); }}
             onEscolherFavorito={(f) => { const s = servicoPorCodigo(f.cTribNac); if (s) setServ(s); setCTribMun(f.cTribMun ?? ""); if (f.discriminacao) setDisc(f.discriminacao); if (f.valor) setValor(String(f.valor).replace(".", ",")); setConf(null); }} />
         </>)}
 
@@ -180,8 +190,8 @@ export default function Emitir() {
             <Campo rotulo="Valor do serviço (R$)"><input className="input" inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value.replace(/[^\d.,]/g, ""))} placeholder="0,00" /></Campo>
             {!ePau && (<>
             <Campo rotulo="Data de competência"><input className="input" type="date" max={hojeSaoPaulo()} value={dCompet} onChange={(e) => setDCompet(e.target.value)} /></Campo>
-            <Campo rotulo="Cód. complementar municipal" dica="São Paulo exige. 001 = genérico (PJ).">
-              <div className="flex gap-2"><input className="input" maxLength={3} inputMode="numeric" value={mun} onChange={(e) => { setCTribMun(e.target.value.replace(/\D/g, "")); setConf(null); }} /><button type="button" className="btn-secondary !px-3 text-xs" onClick={conferir}>Conferir</button></div></Campo>
+            <Campo rotulo="Cód. complementar municipal (opcional)" dica="Deixe em branco se o serviço não exigir. Não sabe o código? Use “Ver códigos”.">
+              <div className="flex gap-2"><input className="input" maxLength={3} inputMode="numeric" value={mun} onChange={(e) => { setCTribMun(e.target.value.replace(/\D/g, "")); setConf(null); }} /><button type="button" className="btn-secondary !px-3 text-xs" onClick={conferir} disabled={!mun}>Conferir</button></div></Campo>
             </>)}
           </div>
           {ePau && (empresa.servicosFavoritos?.length ?? 0) > 0 && (
@@ -190,6 +200,22 @@ export default function Emitir() {
               {empresa.servicosFavoritos!.map((f) => (
                 <button key={f.id} type="button" className="btn-secondary !px-2.5 !py-1 text-xs" onClick={() => { if (f.discriminacao) setDisc(f.discriminacao); if (f.valor) setValor(String(f.valor).replace(".", ",")); }}>{f.apelido}</button>
               ))}
+            </div>
+          )}
+          {!ePau && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" className="btn-secondary !px-3 text-xs" onClick={() => verCodigos(false)} disabled={buscandoCodigos}>{buscandoCodigos ? "Consultando o município… (pode levar até 30 s)" : "Ver códigos do município para este serviço"}</button>
+                {mun && <button type="button" className="text-xs text-ink-500 underline" onClick={() => { setCTribMun(""); setConf(null); }}>Emitir sem código</button>}
+              </div>
+              {codigos && codigos.lista.length > 0 && (
+                <div className="rounded-lg border border-black/10 bg-white p-3 text-sm">
+                  <p className="text-xs text-ink-500 mb-2">Códigos que o município aceita para {serv && formatarCodigoServico(serv.c)}{codigos.doCache ? " (consulta guardada; " : " ("}<button type="button" className="underline" onClick={() => verCodigos(true)}>atualizar</button>). Clique para usar:</p>
+                  <div className="flex flex-wrap gap-2">{codigos.lista.map((c) => <button key={c.c} type="button" onClick={() => { setCTribMun(c.c); setConf(null); }} className={`px-3 py-1.5 rounded-full border text-xs ${mun === c.c ? "border-brand-600 bg-brand-50 text-brand-900" : "border-black/10 hover:bg-ink-50"}`}><span className="font-mono">{c.c}</span>{c.aliquota != null && <span className="text-ink-500"> · ISS {c.aliquota}%</span>}</button>)}</div>
+                  {codigos.parcial && <p className="text-xs text-amber-700 mt-2">A consulta foi interrompida por tempo; a lista pode estar incompleta. Clique em atualizar para continuar.</p>}
+                  <p className="text-xs text-ink-500 mt-2">A lista não diz qual é o certo para o seu caso (ex.: pessoa jurídica ou autônomo): confirme com a contadora na primeira vez. O sistema lembra o último código aceito.</p>
+                </div>
+              )}
             </div>
           )}
           {conf && <Alerta tom={conf.tom}>{conf.t}</Alerta>}
@@ -208,7 +234,7 @@ export default function Emitir() {
           <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
             <div><dt className="label">Prestador</dt><dd>{empresa.razaoSocial}<br /><span className="text-ink-500">{mascaraCpfCnpj(empresa.cnpj)}</span></dd></div>
             <div><dt className="label">Tomador</dt><dd>{t.nome || "Não identificado"}<br /><span className="text-ink-500">{doc ? mascaraCpfCnpj(doc) : ""}</span>{t.end.logradouro && <><br /><span className="text-ink-500">{[t.end.logradouro, t.end.numero, t.end.complemento, t.end.bairro].filter(Boolean).join(", ")} — {[t.end.municipio, t.end.uf].filter(Boolean).join("/")} {t.end.cep}</span></>}</dd></div>
-            <div className="sm:col-span-2"><dt className="label">Serviço</dt><dd>{ePau ? `Código ${pau?.codigoServico} da Prefeitura · ISS ${pau?.aliquota}%` : <>{serv && `${formatarCodigoServico(serv.c)} — ${serv.d}`} <span className="text-ink-500">(compl. {mun})</span></>}</dd></div>
+            <div className="sm:col-span-2"><dt className="label">Serviço</dt><dd>{ePau ? `Código ${pau?.codigoServico} da Prefeitura · ISS ${pau?.aliquota}%` : <>{serv && `${formatarCodigoServico(serv.c)} — ${serv.d}`} {mun && <span className="text-ink-500">(compl. {mun})</span>}</>}</dd></div>
             {!ePau && eventoObrigatorio(serv) && <div className="sm:col-span-2"><dt className="label">Evento</dt><dd>{ev.nome} <span className="text-ink-500">({ev.dtIni.split("-").reverse().join("/")} a {ev.dtFim.split("-").reverse().join("/")}{ev.idAtvEvt ? ` · código ${ev.idAtvEvt}` : ev.endereco?.logradouro ? ` · ${[ev.endereco.logradouro, ev.endereco.numero, ev.endereco.bairro].filter(Boolean).join(", ")} — ${[ev.endereco.municipio, ev.endereco.uf].filter(Boolean).join("/")}` : ""})</span></dd></div>}
             <div className="sm:col-span-2"><dt className="label">Discriminação</dt><dd className="whitespace-pre-wrap">{disc}</dd></div>
             <div><dt className="label">Valor</dt><dd className="text-lg font-bold text-brand-900">{formatarMoeda(valorNum)}</dd></div>

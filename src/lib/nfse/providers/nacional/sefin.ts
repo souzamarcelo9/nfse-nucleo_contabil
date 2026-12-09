@@ -102,9 +102,9 @@ export async function baixarDanfse(p: { ambiente: Ambiente; chave: string; cred:
 
 /** Parametrização do município (ADN): a alíquota só existe para códigos que o
  * município habilitou. `codigoServico9` = cTribNac (6) + código complementar (3). */
-export async function consultarParametrizacao(p: { ambiente: Ambiente; codigoMunicipio: string; codigoServico9: string; competencia: string; cred: Credencial }) {
+export async function consultarParametrizacao(p: { ambiente: Ambiente; codigoMunicipio: string; codigoServico9: string; competencia: string; cred: Credencial; formatos?: string[] }) {
   const mun = apenasDigitos(p.codigoMunicipio);
-  const formatos = [`${p.competencia}T00:00:00`, `${p.competencia}T00:00:00Z`, p.competencia];
+  const formatos = p.formatos?.length ? p.formatos : [`${p.competencia}T00:00:00`, `${p.competencia}T00:00:00Z`, p.competencia];
   let ultimo: { http: number; corpo: any; caminho: string } | null = null;
   for (const fmt of formatos) {
     const caminho = `/parametrizacao/${mun}/${p.codigoServico9}/${encodeURIComponent(fmt)}/aliquota`;
@@ -121,6 +121,7 @@ export async function consultarParametrizacao(p: { ambiente: Ambiente; codigoMun
     aliquotas,
     mensagem: (r.corpo && typeof r.corpo === "object" ? r.corpo.mensagem : null) || null,
     caminho: r.caminho,
+    formato: decodeURIComponent(r.caminho.split("/")[4] || ""),
   };
 }
 

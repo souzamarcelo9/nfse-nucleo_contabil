@@ -1,0 +1,356 @@
+diff --git a/src/app/(app)/emitir/page.tsx b/src/app/(app)/emitir/page.tsx
+index 702a13e..78137d6 100644
+--- a/src/app/(app)/emitir/page.tsx
++++ b/src/app/(app)/emitir/page.tsx
+@@ -32,6 +32,8 @@ export default function Emitir() {
+   const [t, setT] = useState<{ cpfCnpj: string; nome: string; email: string; fone: string; im: string; end: EnderecoTomador }>({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } });
+   const [serv, setServ] = useState<ServicoNacional | null>(null);
+   const [ev, setEv] = useState<AtvEvento>({ ...EVENTO_VAZIO });
++  const [codigos, setCodigos] = useState<{ lista: { c: string; aliquota: number | null }[]; parcial: boolean; doCache: boolean } | null>(null);
++  const [buscandoCodigos, setBuscandoCodigos] = useState(false);
+   const [cTribMun, setCTribMun] = useState<string | null>(null);
+   const [disc, setDisc] = useState(""); const [valor, setValor] = useState(""); const [issRetido, setIssRetido] = useState(false);
+   const [dCompet, setDCompet] = useState(hojeSaoPaulo());
+@@ -60,7 +62,7 @@ export default function Emitir() {
+     if (empresa.emissor === "paulistana") setPau({ codigoServico: c?.codigoServico || "", aliquota: String(c?.aliquota ?? 2), nbs: c?.nbs || "", cClassTrib: c?.cClassTrib || "", cIndOp: c?.cIndOp || "" });
+   }
+   const ePau = empresa?.emissor === "paulistana";
+-  const mun = cTribMun ?? empresa?.cTribMunPadrao ?? "";
++  const mun = cTribMun ?? (serv ? empresa?.cTribMunUsado?.[`s${serv.c}`] : undefined) ?? empresa?.cTribMunPadrao ?? "";
+   const sugestoes = useMemo(() => {
+     const q = busca.trim().toLowerCase(); if (q.length < 2) return [];
+     return clientes.dados.filter((c) => (c.nome || "").toLowerCase().includes(q) || (c.cpfCnpj || "").includes(q.replace(/\D/g, "") || "§")).slice(0, 6);
+@@ -88,11 +90,19 @@ export default function Emitir() {
+       if (eventoObrigatorio(serv)) { try { normalizarEvento(ev); } catch (e: any) { return e.message; } }
+       return "";
+     },
+-    () => (valorNum > 0 && disc.trim() && (ePau || /^\d{3}$/.test(mun)) ? "" : ePau ? "Informe o valor e a discriminação." : "Informe valor, discriminação e o código complementar (3 dígitos)."),
++    () => (valorNum > 0 && disc.trim() && (ePau || mun === "" || /^\d{3}$/.test(mun)) ? "" : ePau ? "Informe o valor e a discriminação." : "Informe valor e discriminação. O código complementar, se usado, tem 3 dígitos."),
+     () => "",
+   ];
+   function avancar() { const m = valida[passo](); if (m) return setErro(m); setErro(""); setPasso((p) => p + 1); }
+ 
++  async function verCodigos(atualizar = false) {
++    if (!serv) return; setCodigos(null); setBuscandoCodigos(true); setConf(null);
++    try {
++      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/codigos`, { corpo: { cTribNac: serv.c, atualizar } });
++      setCodigos({ lista: r.codigos, parcial: r.parcial, doCache: r.doCache });
++      if (r.codigos.length === 0 && !r.parcial) setConf({ tom: "aviso", t: "O município não retornou códigos complementares para este serviço. Deixe o campo em branco." });
++    } catch (e: any) { setConf({ tom: "erro", t: e.message }); } finally { setBuscandoCodigos(false); }
++  }
+   async function conferir() {
+     if (!serv) return; setConf(null);
+     try {
+@@ -170,7 +180,7 @@ export default function Emitir() {
+         {passo === 1 && !ePau && (<>
+           <h2 className="font-semibold text-brand-900">Serviço prestado</h2>
+           {serv && <div className="rounded-lg bg-brand-50 border border-brand-100 p-3 text-sm"><span className="font-mono text-xs text-brand-800">{formatarCodigoServico(serv.c)}</span> — {serv.d}</div>}
+-          <ServicoPicker selecionado={serv?.c} favoritos={empresa.servicosFavoritos} onEscolher={(s) => { setServ(s); setConf(null); }}
++          <ServicoPicker selecionado={serv?.c} favoritos={empresa.servicosFavoritos} onEscolher={(s) => { setServ(s); setCTribMun(null); setCodigos(null); setConf(null); }}
+             onEscolherFavorito={(f) => { const s = servicoPorCodigo(f.cTribNac); if (s) setServ(s); setCTribMun(f.cTribMun ?? ""); if (f.discriminacao) setDisc(f.discriminacao); if (f.valor) setValor(String(f.valor).replace(".", ",")); setConf(null); }} />
+         </>)}
+ 
+@@ -180,8 +190,8 @@ export default function Emitir() {
+             <Campo rotulo="Valor do serviço (R$)"><input className="input" inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value.replace(/[^\d.,]/g, ""))} placeholder="0,00" /></Campo>
+             {!ePau && (<>
+             <Campo rotulo="Data de competência"><input className="input" type="date" max={hojeSaoPaulo()} value={dCompet} onChange={(e) => setDCompet(e.target.value)} /></Campo>
+-            <Campo rotulo="Cód. complementar municipal" dica="São Paulo exige. 001 = genérico (PJ).">
+-              <div className="flex gap-2"><input className="input" maxLength={3} inputMode="numeric" value={mun} onChange={(e) => { setCTribMun(e.target.value.replace(/\D/g, "")); setConf(null); }} /><button type="button" className="btn-secondary !px-3 text-xs" onClick={conferir}>Conferir</button></div></Campo>
++            <Campo rotulo="Cód. complementar municipal (opcional)" dica="Deixe em branco se o serviço não exigir. Não sabe o código? Use “Ver códigos”.">
++              <div className="flex gap-2"><input className="input" maxLength={3} inputMode="numeric" value={mun} onChange={(e) => { setCTribMun(e.target.value.replace(/\D/g, "")); setConf(null); }} /><button type="button" className="btn-secondary !px-3 text-xs" onClick={conferir} disabled={!mun}>Conferir</button></div></Campo>
+             </>)}
+           </div>
+           {ePau && (empresa.servicosFavoritos?.length ?? 0) > 0 && (
+@@ -192,6 +202,22 @@ export default function Emitir() {
+               ))}
+             </div>
+           )}
++          {!ePau && (
++            <div className="space-y-2">
++              <div className="flex flex-wrap items-center gap-2">
++                <button type="button" className="btn-secondary !px-3 text-xs" onClick={() => verCodigos(false)} disabled={buscandoCodigos}>{buscandoCodigos ? "Consultando o município… (pode levar até 30 s)" : "Ver códigos do município para este serviço"}</button>
++                {mun && <button type="button" className="text-xs text-ink-500 underline" onClick={() => { setCTribMun(""); setConf(null); }}>Emitir sem código</button>}
++              </div>
++              {codigos && codigos.lista.length > 0 && (
++                <div className="rounded-lg border border-black/10 bg-white p-3 text-sm">
++                  <p className="text-xs text-ink-500 mb-2">Códigos que o município aceita para {serv && formatarCodigoServico(serv.c)}{codigos.doCache ? " (consulta guardada; " : " ("}<button type="button" className="underline" onClick={() => verCodigos(true)}>atualizar</button>). Clique para usar:</p>
++                  <div className="flex flex-wrap gap-2">{codigos.lista.map((c) => <button key={c.c} type="button" onClick={() => { setCTribMun(c.c); setConf(null); }} className={`px-3 py-1.5 rounded-full border text-xs ${mun === c.c ? "border-brand-600 bg-brand-50 text-brand-900" : "border-black/10 hover:bg-ink-50"}`}><span className="font-mono">{c.c}</span>{c.aliquota != null && <span className="text-ink-500"> · ISS {c.aliquota}%</span>}</button>)}</div>
++                  {codigos.parcial && <p className="text-xs text-amber-700 mt-2">A consulta foi interrompida por tempo; a lista pode estar incompleta. Clique em atualizar para continuar.</p>}
++                  <p className="text-xs text-ink-500 mt-2">A lista não diz qual é o certo para o seu caso (ex.: pessoa jurídica ou autônomo): confirme com a contadora na primeira vez. O sistema lembra o último código aceito.</p>
++                </div>
++              )}
++            </div>
++          )}
+           {conf && <Alerta tom={conf.tom}>{conf.t}</Alerta>}
+           {!ePau && eventoObrigatorio(serv) && <EventoCampos valor={ev} onChange={setEv} onErro={setErro} />}
+           <Campo rotulo="Discriminação do serviço" dica={`${disc.length}/1000`}><textarea className="input" rows={5} maxLength={1000} value={disc} onChange={(e) => setDisc(e.target.value)} placeholder="Ex.: Serviços de consultoria prestados em outubro/2026." /></Campo>
+@@ -208,7 +234,7 @@ export default function Emitir() {
+           <dl className="grid sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
+             <div><dt className="label">Prestador</dt><dd>{empresa.razaoSocial}<br /><span className="text-ink-500">{mascaraCpfCnpj(empresa.cnpj)}</span></dd></div>
+             <div><dt className="label">Tomador</dt><dd>{t.nome || "Não identificado"}<br /><span className="text-ink-500">{doc ? mascaraCpfCnpj(doc) : ""}</span>{t.end.logradouro && <><br /><span className="text-ink-500">{[t.end.logradouro, t.end.numero, t.end.complemento, t.end.bairro].filter(Boolean).join(", ")} — {[t.end.municipio, t.end.uf].filter(Boolean).join("/")} {t.end.cep}</span></>}</dd></div>
+-            <div className="sm:col-span-2"><dt className="label">Serviço</dt><dd>{ePau ? `Código ${pau?.codigoServico} da Prefeitura · ISS ${pau?.aliquota}%` : <>{serv && `${formatarCodigoServico(serv.c)} — ${serv.d}`} <span className="text-ink-500">(compl. {mun})</span></>}</dd></div>
++            <div className="sm:col-span-2"><dt className="label">Serviço</dt><dd>{ePau ? `Código ${pau?.codigoServico} da Prefeitura · ISS ${pau?.aliquota}%` : <>{serv && `${formatarCodigoServico(serv.c)} — ${serv.d}`} {mun && <span className="text-ink-500">(compl. {mun})</span>}</>}</dd></div>
+             {!ePau && eventoObrigatorio(serv) && <div className="sm:col-span-2"><dt className="label">Evento</dt><dd>{ev.nome} <span className="text-ink-500">({ev.dtIni.split("-").reverse().join("/")} a {ev.dtFim.split("-").reverse().join("/")}{ev.idAtvEvt ? ` · código ${ev.idAtvEvt}` : ev.endereco?.logradouro ? ` · ${[ev.endereco.logradouro, ev.endereco.numero, ev.endereco.bairro].filter(Boolean).join(", ")} — ${[ev.endereco.municipio, ev.endereco.uf].filter(Boolean).join("/")}` : ""})</span></dd></div>}
+             <div className="sm:col-span-2"><dt className="label">Discriminação</dt><dd className="whitespace-pre-wrap">{disc}</dd></div>
+             <div><dt className="label">Valor</dt><dd className="text-lg font-bold text-brand-900">{formatarMoeda(valorNum)}</dd></div>
+diff --git a/src/app/api/e/[eid]/empresas/[emid]/codigos/route.ts b/src/app/api/e/[eid]/empresas/[emid]/codigos/route.ts
+new file mode 100644
+index 0000000..8fcc4fd
+--- /dev/null
++++ b/src/app/api/e/[eid]/empresas/[emid]/codigos/route.ts
+@@ -0,0 +1,27 @@
++import { ApiError, exigirMembro, idValido, lerJson, responder } from "@/server/http";
++import { carregarEmpresa } from "@/server/emissao";
++import { lerCredencial } from "@/server/certificados";
++import { descobrirCodigosMunicipais } from "@/server/codigos-municipais";
++import { agoraSaoPaulo, apenasDigitos } from "@/lib/nfse/util";
++import { servicoPorCodigo } from "@/lib/nfse/servicos";
++
++export const runtime = "nodejs";
++export const maxDuration = 60;
++
++/** "Ver códigos do município": lista os códigos complementares (cTribMun) que o município administra para o serviço. */
++export async function POST(req: Request, { params }: { params: Promise<{ eid: string; emid: string }> }) {
++  return responder(async () => {
++    const { eid, emid } = await params;
++    await exigirMembro(req, eid, ["admin", "operador"]);
++    if (!idValido(emid)) throw new ApiError(400, "Empresa inválida.");
++    const { cTribNac, atualizar } = await lerJson<{ cTribNac?: string; atualizar?: boolean }>(req);
++    const nac = apenasDigitos(cTribNac);
++    if (!servicoPorCodigo(nac)) throw new ApiError(400, "Escolha um serviço da lista nacional.");
++    const empresa = await carregarEmpresa(eid, emid);
++    const cred = await lerCredencial(eid, emid).catch(() => { throw new ApiError(400, "Importe o certificado da empresa para consultar o município."); });
++    return descobrirCodigosMunicipais({
++      escritorioId: eid, empresaId: emid, ambiente: empresa.ambiente === "producao" ? "producao" : "homologacao",
++      codigoMunicipio: empresa.codigoMunicipio, cTribNac: nac, competencia: agoraSaoPaulo().data, cred, atualizar: atualizar === true,
++    });
++  });
++}
+diff --git a/src/components/EmpresaForm.tsx b/src/components/EmpresaForm.tsx
+index bb5184e..d9d477a 100644
+--- a/src/components/EmpresaForm.tsx
++++ b/src/components/EmpresaForm.tsx
+@@ -13,7 +13,7 @@ type Dados = Partial<Empresa> & { endereco?: NonNullable<Empresa["endereco"]> };
+ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; inicial?: Empresa; onSalvo: (empresaId: string) => void }) {
+   const edicao = !!inicial;
+   const [proxN, setProxN] = useState("");
+-  const [d, setD] = useState<Dados>(inicial || { codigoMunicipio: "3550308", regime: "simples_me_epp", regApTribSN: 1, pTotTribSN: 6, ambiente: "homologacao", cTribNacPadrao: "040101", cTribMunPadrao: "001", endereco: {} });
++  const [d, setD] = useState<Dados>(inicial || { codigoMunicipio: "3550308", regime: "simples_me_epp", regApTribSN: 1, pTotTribSN: 6, ambiente: "homologacao", cTribNacPadrao: "040101", cTribMunPadrao: "", endereco: {} });
+   const [erro, setErro] = useState(""); const [ok, setOk] = useState(""); const [busy, setBusy] = useState(false); const [buscando, setBuscando] = useState(false);
+   const set = (k: keyof Empresa, v: any) => setD((x) => ({ ...x, [k]: v }));
+   const pau = d.emissor === "paulistana";
+@@ -87,7 +87,7 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
+           )}
+           {!pau && (<>
+           <Campo rotulo="Serviço padrão" dica={servPadrao ? `${formatarCodigoServico(servPadrao.c)} — ${servPadrao.d.slice(0, 70)}` : "Código nacional de 6 dígitos"}><input className="input" inputMode="numeric" maxLength={6} value={d.cTribNacPadrao || ""} onChange={(e) => set("cTribNacPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
+-          <Campo rotulo="Código complementar municipal padrão" dica="São Paulo exige. 001 = genérico (tomador pessoa jurídica)."><input className="input" inputMode="numeric" maxLength={3} value={d.cTribMunPadrao || ""} onChange={(e) => set("cTribMunPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
++          <Campo rotulo="Código complementar municipal padrão (opcional)" dica="Opcional. Deixe em branco se não souber: na emissão o sistema lista os códigos do município e lembra o último aceito."><input className="input" inputMode="numeric" maxLength={3} value={d.cTribMunPadrao || ""} onChange={(e) => set("cTribMunPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
+           </>)}
+         </div>
+         {pau && (
+diff --git a/src/lib/nfse/codigos.ts b/src/lib/nfse/codigos.ts
+new file mode 100644
+index 0000000..a91584d
+--- /dev/null
++++ b/src/lib/nfse/codigos.ts
+@@ -0,0 +1,24 @@
++/** Varredura dos códigos complementares municipais (001–099) com concorrência limitada e orçamento de tempo. Módulo puro. */
++export const FAIXA_CODIGOS = Array.from({ length: 99 }, (_, i) => String(i + 1).padStart(3, "0"));
++
++export interface Sondagem { habilitado: boolean; aliquota: number | null }
++
++export async function varrerCodigos(
++  sondar: (codigo: string) => Promise<Sondagem>,
++  opts: { concorrencia?: number; orcamentoMs?: number; agora?: () => number; faixa?: string[] } = {},
++): Promise<{ achados: { c: string; aliquota: number | null }[]; parcial: boolean; testados: number }> {
++  const agora = opts.agora ?? Date.now, inicio = agora();
++  const fila = [...(opts.faixa ?? FAIXA_CODIGOS)];
++  const achados: { c: string; aliquota: number | null }[] = [];
++  let testados = 0, parcial = false;
++  await Promise.all(Array.from({ length: opts.concorrencia ?? 8 }, async () => {
++    while (fila.length) {
++      if (agora() - inicio > (opts.orcamentoMs ?? 24_000)) { parcial = true; return; }
++      const c = fila.shift()!;
++      try { const r = await sondar(c); testados++; if (r.habilitado) achados.push({ c, aliquota: r.aliquota }); } catch { /* falha de rede em um código não derruba a lista */ }
++    }
++  }));
++  if (fila.length) parcial = true;
++  achados.sort((a, b) => a.c.localeCompare(b.c));
++  return { achados, parcial, testados };
++}
+diff --git a/src/lib/nfse/municipios/index.ts b/src/lib/nfse/municipios/index.ts
+index d1eef06..15e2a79 100644
+--- a/src/lib/nfse/municipios/index.ts
++++ b/src/lib/nfse/municipios/index.ts
+@@ -26,13 +26,12 @@ const SAO_PAULO: MunicipioConfig = {
+   uf: "SP",
+   provedor: "nacional",
+   layout: "1.01",
+-  cTribMunObrigatorio: true,
+-  // Conferido no Emissor Nacional (produção restrita, 18/11/2026): em SP o
+-  // complementar é obrigatório. "001" é o genérico para pessoa jurídica
+-  // (002/004 e 099 na medicina = profissional autônomo; 003/098 = regime
+-  // especial de sociedade). É só uma sugestão: confirme com "Conferir no município".
+-  sugerirCTribMun: () => "001",
+-  observacoes: "Em São Paulo o código complementar municipal é obrigatório na DPS.",
++  // O cTribMun é opcional no leiaute (0-1) e os códigos variam por serviço (ex.: "001" não existe para 04.01.01 e
++  // "097" existe — produção, 09/12/2026). Por isso não há sugestão fixa: o sistema aprende o código aceito em cada
++  // serviço e a tela lista os códigos do município ("Ver códigos do município").
++  cTribMunObrigatorio: false,
++  sugerirCTribMun: () => "",
++  observacoes: "Código complementar municipal opcional; use a lista de códigos do município quando o serviço exigir.",
+ };
+ 
+ export const MUNICIPIOS: Record<string, MunicipioConfig> = {
+diff --git a/src/lib/nfse/providers/nacional/erros.ts b/src/lib/nfse/providers/nacional/erros.ts
+index 2fbcab5..3156190 100644
+--- a/src/lib/nfse/providers/nacional/erros.ts
++++ b/src/lib/nfse/providers/nacional/erros.ts
+@@ -48,7 +48,7 @@ export function resumirErros(erros: unknown, http?: number): string {
+ /** Dicas em português para os erros mais comuns (mostradas ao lado do erro oficial). */
+ export const DICAS_ERROS: Record<string, string> = {
+   E0312: "O município não administra este código de tributação nacional nesta competência. Confira o serviço e o código complementar municipal da empresa.",
+-  E0314: "O código complementar municipal não existe para este serviço. Escolha um dos códigos listados para o serviço (ex.: 001).",
++  E0314: "O código complementar municipal informado não existe para este serviço neste município. Na emissão, use \"Ver códigos do município\" para escolher um código válido — ou deixe o campo em branco, pois ele é opcional no leiaute.",
+   E0120: "O município não exige inscrição municipal para este contribuinte no Sistema Nacional — o sistema reenvia sem ela automaticamente.",
+   E0617: "Este município está ativo no Sistema Nacional e define a alíquota do ISS sozinho: deixe o campo \"Alíquota do ISS\" em branco no cadastro da empresa.",
+   E0619: "Para este prestador o município não define a alíquota: informe a alíquota do ISS (%) no cadastro da empresa (confirme com o contador).",
+diff --git a/src/lib/nfse/providers/nacional/sefin.ts b/src/lib/nfse/providers/nacional/sefin.ts
+index 80c297d..a492673 100644
+--- a/src/lib/nfse/providers/nacional/sefin.ts
++++ b/src/lib/nfse/providers/nacional/sefin.ts
+@@ -102,9 +102,9 @@ export async function baixarDanfse(p: { ambiente: Ambiente; chave: string; cred:
+ 
+ /** Parametrização do município (ADN): a alíquota só existe para códigos que o
+  * município habilitou. `codigoServico9` = cTribNac (6) + código complementar (3). */
+-export async function consultarParametrizacao(p: { ambiente: Ambiente; codigoMunicipio: string; codigoServico9: string; competencia: string; cred: Credencial }) {
++export async function consultarParametrizacao(p: { ambiente: Ambiente; codigoMunicipio: string; codigoServico9: string; competencia: string; cred: Credencial; formatos?: string[] }) {
+   const mun = apenasDigitos(p.codigoMunicipio);
+-  const formatos = [`${p.competencia}T00:00:00`, `${p.competencia}T00:00:00Z`, p.competencia];
++  const formatos = p.formatos?.length ? p.formatos : [`${p.competencia}T00:00:00`, `${p.competencia}T00:00:00Z`, p.competencia];
+   let ultimo: { http: number; corpo: any; caminho: string } | null = null;
+   for (const fmt of formatos) {
+     const caminho = `/parametrizacao/${mun}/${p.codigoServico9}/${encodeURIComponent(fmt)}/aliquota`;
+@@ -121,6 +121,7 @@ export async function consultarParametrizacao(p: { ambiente: Ambiente; codigoMun
+     aliquotas,
+     mensagem: (r.corpo && typeof r.corpo === "object" ? r.corpo.mensagem : null) || null,
+     caminho: r.caminho,
++    formato: decodeURIComponent(r.caminho.split("/")[4] || ""),
+   };
+ }
+ 
+diff --git a/src/lib/nfse/types.ts b/src/lib/nfse/types.ts
+index 3f38482..3ded902 100644
+--- a/src/lib/nfse/types.ts
++++ b/src/lib/nfse/types.ts
+@@ -69,7 +69,9 @@ export interface Empresa {
+   ambiente: Ambiente;
+   serieDps?: string; // série da DPS (1–49999). Cada série tem numeração própria.
+   cTribNacPadrao?: string;
+-  cTribMunPadrao?: string;
++  cTribMunPadrao?: string; // opcional: o código complementar só é exigido por alguns municípios/serviços
++  /** Aprendido na última emissão aceita, por serviço (chave "s" + cTribNac, ex.: s040101). Vazio = emitiu sem código. */
++  cTribMunUsado?: Record<string, string>;
+   servicosFavoritos?: ServicoFavorito[];
+   certificado?: CertificadoMeta;
+   // Aprendidos automaticamente na primeira emissão aceita:
+diff --git a/src/server/codigos-municipais.ts b/src/server/codigos-municipais.ts
+new file mode 100644
+index 0000000..bd9c194
+--- /dev/null
++++ b/src/server/codigos-municipais.ts
+@@ -0,0 +1,42 @@
++import "server-only";
++import { adminDb, FieldValue } from "@/server/firebaseAdmin";
++import { consultarParametrizacao } from "@/lib/nfse/providers/nacional/sefin";
++import { FAIXA_CODIGOS, varrerCodigos } from "@/lib/nfse/codigos";
++import type { Credencial } from "@/lib/nfse/providers/nacional/sefin";
++import type { Ambiente } from "@/lib/nfse/types";
++
++export interface CodigoMunicipal { c: string; aliquota: number | null }
++export interface ResultadoCodigos { codigos: CodigoMunicipal[]; consultadoEm: string; parcial: boolean; doCache: boolean; testados: number }
++
++const VALIDADE_MS = 7 * 24 * 3600 * 1000;
++const ORCAMENTO_MS = 24_000;
++const CONCORRENCIA = 8;
++
++/** Descobre quais códigos complementares (001–099) o município administra para o serviço, perguntando à parametrização
++ * oficial do ADN (o mesmo teste do "Conferir"). O resultado fica 7 dias em cache, por empresa e serviço. */
++export async function descobrirCodigosMunicipais(p: {
++  escritorioId: string; empresaId: string; ambiente: Ambiente; codigoMunicipio: string; cTribNac: string; competencia: string; cred: Credencial; atualizar?: boolean;
++}): Promise<ResultadoCodigos> {
++  const ref = adminDb().doc(`escritorios/${p.escritorioId}/empresas/${p.empresaId}/codigosMunicipais/${p.ambiente}_${p.cTribNac}`);
++  if (!p.atualizar) {
++    const s = await ref.get();
++    const d = s.data();
++    if (d?.consultadoEm?.toMillis && Date.now() - d.consultadoEm.toMillis() < VALIDADE_MS && d.municipio === p.codigoMunicipio && !d.parcial) {
++      return { codigos: d.codigos || [], consultadoEm: d.consultadoEm.toDate().toISOString(), parcial: false, doCache: true, testados: FAIXA_CODIGOS.length };
++    }
++  }
++
++  const base = { ambiente: p.ambiente, codigoMunicipio: p.codigoMunicipio, competencia: p.competencia, cred: p.cred };
++  // Primeira consulta sozinha: descobre o formato de data que a API aceita e evita repetir tentativas nas demais.
++  const primeira = await consultarParametrizacao({ ...base, codigoServico9: `${p.cTribNac}${FAIXA_CODIGOS[0]}` });
++  const formatos = primeira.formato ? [primeira.formato] : undefined;
++  const { achados, parcial, testados: n } = await varrerCodigos(async (c) => {
++    if (c === FAIXA_CODIGOS[0]) return { habilitado: primeira.habilitado, aliquota: primeira.aliquotas[0]?.aliq ?? null };
++    const r = await consultarParametrizacao({ ...base, codigoServico9: `${p.cTribNac}${c}`, formatos });
++    return { habilitado: r.habilitado, aliquota: r.aliquotas[0]?.aliq ?? null };
++  }, { concorrencia: CONCORRENCIA, orcamentoMs: ORCAMENTO_MS });
++  const testados = n;
++
++  await ref.set({ codigos: achados, municipio: p.codigoMunicipio, parcial, testados, consultadoEm: FieldValue.serverTimestamp() }).catch(() => {});
++  return { codigos: achados, consultadoEm: new Date().toISOString(), parcial, doCache: false, testados };
++}
+diff --git a/src/server/emissao.ts b/src/server/emissao.ts
+index 7c41a12..7e5a90d 100644
+--- a/src/server/emissao.ts
++++ b/src/server/emissao.ts
+@@ -152,6 +152,11 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
+     if (r.algoritmoUsado && (empresa.nfseAssinatura !== r.algoritmoUsado || (empresa.nfseEnviaIM === true) !== (r.enviouIM === true))) {
+       await db.doc(`escritorios/${p.escritorioId}/empresas/${p.empresaId}`).update({ nfseAssinatura: r.algoritmoUsado, nfseEnviaIM: r.enviouIM === true }).catch(() => {});
+     }
++    // Memoriza o código complementar que a Sefin aceitou para este serviço (vira o padrão da próxima emissão).
++    const usado = entrada.cTribMun || "";
++    if (empresa.cTribMunUsado?.[`s${entrada.cTribNac}`] !== usado) {
++      await db.doc(`escritorios/${p.escritorioId}/empresas/${p.empresaId}`).update({ [`cTribMunUsado.s${entrada.cTribNac}`]: usado }).catch(() => {});
++    }
+     // Memoriza o esquema do DPS que a Sefin aceitou neste ambiente.
+     const eq = r.esquemaUsado, antEq = empresa.nfseEsquema?.[ambiente];
+     if (eq && (eq.finNFSe !== antEq?.finNFSe || eq.indDest !== antEq?.indDest)) {
+diff --git a/tests/codigos-municipais.test.ts b/tests/codigos-municipais.test.ts
+new file mode 100644
+index 0000000..b3211af
+--- /dev/null
++++ b/tests/codigos-municipais.test.ts
+@@ -0,0 +1,30 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { EMPRESA } from "./helpers";
++import { FAIXA_CODIGOS, varrerCodigos } from "../src/lib/nfse/codigos";
++import { montarDpsXml } from "../src/lib/nfse/layouts/dps-1.01";
++import { municipioPorIbge } from "../src/lib/nfse/municipios";
++
++test("varrerCodigos: acha os habilitados, ordena e testa os 99", async () => {
++  const ok = new Set(["097", "003", "098"]);
++  const r = await varrerCodigos(async (c) => ({ habilitado: ok.has(c), aliquota: ok.has(c) ? 2 : null }));
++  assert.deepEqual(r.achados.map((a) => a.c), ["003", "097", "098"]);
++  assert.equal(r.testados, 99); assert.equal(r.parcial, false); assert.equal(FAIXA_CODIGOS.length, 99);
++});
++
++test("varrerCodigos: falha de rede em um código não derruba a lista; orçamento de tempo marca parcial", async () => {
++  const r = await varrerCodigos(async (c) => { if (c === "010") throw new Error("rede"); return { habilitado: c === "097", aliquota: 2 }; });
++  assert.deepEqual(r.achados.map((a) => a.c), ["097"]); assert.equal(r.testados, 98);
++  let t = 0;
++  const p = await varrerCodigos(async () => ({ habilitado: false, aliquota: null }), { concorrencia: 1, orcamentoMs: 10, agora: () => (t += 4) });
++  assert.equal(p.parcial, true); assert.ok(p.testados < 99);
++});
++
++test("São Paulo: código complementar opcional, sem sugestão fixa; DPS sem cTribMun quando em branco ou 000", () => {
++  const sp = municipioPorIbge("3550308");
++  assert.equal(sp.cTribMunObrigatorio, false); assert.equal(sp.sugerirCTribMun("040101"), "");
++  const base = { ambiente: "producao" as const, dhEmi: "2026-12-09T10:00:00-03:00", dCompet: "2026-12-09", nDPS: 5, incluirIM: false, cTribNac: "040101", discriminacao: "Consulta", valor: 475, issRetido: false, empresa: EMPRESA, tomador: { cpfCnpj: "28170790867", nome: "Fulano" } };
++  assert.ok(!montarDpsXml({ ...base, cTribMun: "" }).includes("<cTribMun>"));
++  assert.ok(!montarDpsXml({ ...base, cTribMun: "000" }).includes("<cTribMun>"));
++  assert.match(montarDpsXml({ ...base, cTribMun: "097" }), /<cTribNac>040101<\/cTribNac><cTribMun>097<\/cTribMun>/);
++});

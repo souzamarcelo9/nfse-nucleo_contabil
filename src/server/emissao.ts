@@ -152,6 +152,11 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
     if (r.algoritmoUsado && (empresa.nfseAssinatura !== r.algoritmoUsado || (empresa.nfseEnviaIM === true) !== (r.enviouIM === true))) {
       await db.doc(`escritorios/${p.escritorioId}/empresas/${p.empresaId}`).update({ nfseAssinatura: r.algoritmoUsado, nfseEnviaIM: r.enviouIM === true }).catch(() => {});
     }
+    // Memoriza o código complementar que a Sefin aceitou para este serviço (vira o padrão da próxima emissão).
+    const usado = entrada.cTribMun || "";
+    if (empresa.cTribMunUsado?.[`s${entrada.cTribNac}`] !== usado) {
+      await db.doc(`escritorios/${p.escritorioId}/empresas/${p.empresaId}`).update({ [`cTribMunUsado.s${entrada.cTribNac}`]: usado }).catch(() => {});
+    }
     // Memoriza o esquema do DPS que a Sefin aceitou neste ambiente.
     const eq = r.esquemaUsado, antEq = empresa.nfseEsquema?.[ambiente];
     if (eq && (eq.finNFSe !== antEq?.finNFSe || eq.indDest !== antEq?.indDest)) {

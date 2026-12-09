@@ -13,7 +13,7 @@ type Dados = Partial<Empresa> & { endereco?: NonNullable<Empresa["endereco"]> };
 export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; inicial?: Empresa; onSalvo: (empresaId: string) => void }) {
   const edicao = !!inicial;
   const [proxN, setProxN] = useState("");
-  const [d, setD] = useState<Dados>(inicial || { codigoMunicipio: "3550308", regime: "simples_me_epp", regApTribSN: 1, pTotTribSN: 6, ambiente: "homologacao", cTribNacPadrao: "040101", cTribMunPadrao: "001", endereco: {} });
+  const [d, setD] = useState<Dados>(inicial || { codigoMunicipio: "3550308", regime: "simples_me_epp", regApTribSN: 1, pTotTribSN: 6, ambiente: "homologacao", cTribNacPadrao: "040101", cTribMunPadrao: "", endereco: {} });
   const [erro, setErro] = useState(""); const [ok, setOk] = useState(""); const [busy, setBusy] = useState(false); const [buscando, setBuscando] = useState(false);
   const set = (k: keyof Empresa, v: any) => setD((x) => ({ ...x, [k]: v }));
   const pau = d.emissor === "paulistana";
@@ -87,7 +87,7 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
           )}
           {!pau && (<>
           <Campo rotulo="Serviço padrão" dica={servPadrao ? `${formatarCodigoServico(servPadrao.c)} — ${servPadrao.d.slice(0, 70)}` : "Código nacional de 6 dígitos"}><input className="input" inputMode="numeric" maxLength={6} value={d.cTribNacPadrao || ""} onChange={(e) => set("cTribNacPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
-          <Campo rotulo="Código complementar municipal padrão" dica="São Paulo exige. 001 = genérico (tomador pessoa jurídica)."><input className="input" inputMode="numeric" maxLength={3} value={d.cTribMunPadrao || ""} onChange={(e) => set("cTribMunPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
+          <Campo rotulo="Código complementar municipal padrão (opcional)" dica="Opcional. Deixe em branco se não souber: na emissão o sistema lista os códigos do município e lembra o último aceito."><input className="input" inputMode="numeric" maxLength={3} value={d.cTribMunPadrao || ""} onChange={(e) => set("cTribMunPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
           </>)}
         </div>
         {pau && (

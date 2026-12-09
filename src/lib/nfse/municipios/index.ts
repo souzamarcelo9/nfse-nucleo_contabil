@@ -26,13 +26,12 @@ const SAO_PAULO: MunicipioConfig = {
   uf: "SP",
   provedor: "nacional",
   layout: "1.01",
-  cTribMunObrigatorio: true,
-  // Conferido no Emissor Nacional (produção restrita, 18/11/2026): em SP o
-  // complementar é obrigatório. "001" é o genérico para pessoa jurídica
-  // (002/004 e 099 na medicina = profissional autônomo; 003/098 = regime
-  // especial de sociedade). É só uma sugestão: confirme com "Conferir no município".
-  sugerirCTribMun: () => "001",
-  observacoes: "Em São Paulo o código complementar municipal é obrigatório na DPS.",
+  // O cTribMun é opcional no leiaute (0-1) e os códigos variam por serviço (ex.: "001" não existe para 04.01.01 e
+  // "097" existe — produção, 09/12/2026). Por isso não há sugestão fixa: o sistema aprende o código aceito em cada
+  // serviço e a tela lista os códigos do município ("Ver códigos do município").
+  cTribMunObrigatorio: false,
+  sugerirCTribMun: () => "",
+  observacoes: "Código complementar municipal opcional; use a lista de códigos do município quando o serviço exigir.",
 };
 
 export const MUNICIPIOS: Record<string, MunicipioConfig> = {
