@@ -15,6 +15,7 @@ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }
   const { escritorioId, podeEmitir } = useApp();
   const [n, setN] = useState<any>(undefined);
   const [msg, setMsg] = useState<{ tom: "ok" | "erro"; t: string } | null>(null);
+  const [vincular, setVincular] = useState(false); const [arq, setArq] = useState<{ nome: string; xml: string } | null>(null);
   const [cancel, setCancel] = useState(false); const [motivo, setMotivo] = useState("1"); const [texto, setTexto] = useState(""); const [busy, setBusy] = useState(false);
   useEffect(() => { if (!escritorioId) return; return onSnapshot(doc(db(), `escritorios/${escritorioId}/notas/${id}`), (s) => setN(s.exists() ? { id: s.id, ...s.data() } : null)); }, [escritorioId, id]);
   if (n === undefined) return <Carregando />;
@@ -25,6 +26,11 @@ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }
     setBusy(true); setMsg(null);
     try { const r = await api(`/api/e/${escritorioId}/notas/${id}/cancelar`, { corpo: { cMotivo: motivo, xMotivo: texto } }); setCancel(false); setMsg({ tom: "ok", t: r.resumo || "Nota cancelada." }); }
     catch (e: any) { setMsg({ tom: "erro", t: e.message + (e.dados?.erros?.[0] ? ` — ${e.dados.erros[0].codigo} ${e.dados.erros[0].descricao}` : "") }); } finally { setBusy(false); }
+  }
+  async function enviarVinculo() {
+    if (!arq) return; setBusy(true); setMsg(null);
+    try { const r = await api(`/api/e/${escritorioId}/notas/${id}/vincular`, { corpo: { xml: arq.xml } }); setVincular(false); setArq(null); setMsg({ tom: "ok", t: r.resumo || "XML vinculado." }); }
+    catch (e: any) { setMsg({ tom: "erro", t: e.message }); } finally { setBusy(false); }
   }
   const nome = n.numeroNfse || id;
   return (
@@ -52,8 +58,18 @@ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }
         {n.xmlRetorno && <button className="btn-secondary" onClick={() => baixar("xml?tipo=retorno", `${nome}-retorno.xml`)}><FileCode2 size={15} /> XML de retorno da Prefeitura</button>}
         {n.xmlDps && <button className="btn-ghost" onClick={() => baixar("xml?tipo=dps", `${nome}-dps.xml`)}>{n.emissor === "paulistana" ? "XML enviado" : "XML da DPS"}</button>}
         {n.xmlEvento && <button className="btn-ghost" onClick={() => baixar("xml?tipo=evento", `${nome}-cancelamento.xml`)}>XML do cancelamento</button>}
+        {podeEmitir && (n.status === "rejeitada" || n.status === "erro") && n.emissor !== "paulistana" && <button className="btn-secondary" onClick={() => { setMsg(null); setVincular(true); }}><FileCode2 size={15} /> Já emitida no portal do governo? Vincular o XML</button>}
         {podeEmitir && n.status === "autorizada" && <button className="btn-danger ml-auto" onClick={() => setCancel(true)}><Ban size={15} /> Cancelar nota</button>}
       </div>
+      <Modal aberto={vincular} onFechar={() => { setVincular(false); setArq(null); }} titulo="Vincular NFS-e emitida no portal">
+        <div className="space-y-4">
+          <p className="text-sm text-ink-700">Se esta nota foi emitida diretamente no Emissor Nacional (gov.br), baixe o <b>XML da NFS-e</b> lá e envie aqui. O sistema confere prestador, tomador e valor e passa esta nota para <b>Autorizada</b>, já com o PDF disponível.</p>
+          <input type="file" accept=".xml,text/xml,application/xml" className="input" onChange={async (e) => { const f = e.target.files?.[0]; setArq(f ? { nome: f.name, xml: await f.text() } : null); }} />
+          {arq && <p className="text-xs text-ink-500">Arquivo: {arq.nome}</p>}
+          {msg?.tom === "erro" && <Alerta tom="erro">{msg.t}</Alerta>}
+          <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={() => { setVincular(false); setArq(null); }}>Voltar</button><button className="btn-primary" disabled={busy || !arq} onClick={enviarVinculo}>{busy ? "Vinculando…" : "Vincular XML"}</button></div>
+        </div>
+      </Modal>
       <Modal aberto={cancel} onFechar={() => setCancel(false)} titulo="Cancelar NFS-e">
         <div className="space-y-4">
           <Alerta tom="aviso">O cancelamento é um evento fiscal e não pode ser desfeito. Confira os prazos do município.</Alerta>

@@ -1,0 +1,200 @@
+diff --git a/src/app/(app)/notas/[id]/page.tsx b/src/app/(app)/notas/[id]/page.tsx
+index e71ae48..c001845 100644
+--- a/src/app/(app)/notas/[id]/page.tsx
++++ b/src/app/(app)/notas/[id]/page.tsx
+@@ -15,6 +15,7 @@ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }
+   const { escritorioId, podeEmitir } = useApp();
+   const [n, setN] = useState<any>(undefined);
+   const [msg, setMsg] = useState<{ tom: "ok" | "erro"; t: string } | null>(null);
++  const [vincular, setVincular] = useState(false); const [arq, setArq] = useState<{ nome: string; xml: string } | null>(null);
+   const [cancel, setCancel] = useState(false); const [motivo, setMotivo] = useState("1"); const [texto, setTexto] = useState(""); const [busy, setBusy] = useState(false);
+   useEffect(() => { if (!escritorioId) return; return onSnapshot(doc(db(), `escritorios/${escritorioId}/notas/${id}`), (s) => setN(s.exists() ? { id: s.id, ...s.data() } : null)); }, [escritorioId, id]);
+   if (n === undefined) return <Carregando />;
+@@ -26,6 +27,11 @@ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }
+     try { const r = await api(`/api/e/${escritorioId}/notas/${id}/cancelar`, { corpo: { cMotivo: motivo, xMotivo: texto } }); setCancel(false); setMsg({ tom: "ok", t: r.resumo || "Nota cancelada." }); }
+     catch (e: any) { setMsg({ tom: "erro", t: e.message + (e.dados?.erros?.[0] ? ` — ${e.dados.erros[0].codigo} ${e.dados.erros[0].descricao}` : "") }); } finally { setBusy(false); }
+   }
++  async function enviarVinculo() {
++    if (!arq) return; setBusy(true); setMsg(null);
++    try { const r = await api(`/api/e/${escritorioId}/notas/${id}/vincular`, { corpo: { xml: arq.xml } }); setVincular(false); setArq(null); setMsg({ tom: "ok", t: r.resumo || "XML vinculado." }); }
++    catch (e: any) { setMsg({ tom: "erro", t: e.message }); } finally { setBusy(false); }
++  }
+   const nome = n.numeroNfse || id;
+   return (
+     <div className="space-y-5 max-w-3xl">
+@@ -52,8 +58,18 @@ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }
+         {n.xmlRetorno && <button className="btn-secondary" onClick={() => baixar("xml?tipo=retorno", `${nome}-retorno.xml`)}><FileCode2 size={15} /> XML de retorno da Prefeitura</button>}
+         {n.xmlDps && <button className="btn-ghost" onClick={() => baixar("xml?tipo=dps", `${nome}-dps.xml`)}>{n.emissor === "paulistana" ? "XML enviado" : "XML da DPS"}</button>}
+         {n.xmlEvento && <button className="btn-ghost" onClick={() => baixar("xml?tipo=evento", `${nome}-cancelamento.xml`)}>XML do cancelamento</button>}
++        {podeEmitir && (n.status === "rejeitada" || n.status === "erro") && n.emissor !== "paulistana" && <button className="btn-secondary" onClick={() => { setMsg(null); setVincular(true); }}><FileCode2 size={15} /> Já emitida no portal do governo? Vincular o XML</button>}
+         {podeEmitir && n.status === "autorizada" && <button className="btn-danger ml-auto" onClick={() => setCancel(true)}><Ban size={15} /> Cancelar nota</button>}
+       </div>
++      <Modal aberto={vincular} onFechar={() => { setVincular(false); setArq(null); }} titulo="Vincular NFS-e emitida no portal">
++        <div className="space-y-4">
++          <p className="text-sm text-ink-700">Se esta nota foi emitida diretamente no Emissor Nacional (gov.br), baixe o <b>XML da NFS-e</b> lá e envie aqui. O sistema confere prestador, tomador e valor e passa esta nota para <b>Autorizada</b>, já com o PDF disponível.</p>
++          <input type="file" accept=".xml,text/xml,application/xml" className="input" onChange={async (e) => { const f = e.target.files?.[0]; setArq(f ? { nome: f.name, xml: await f.text() } : null); }} />
++          {arq && <p className="text-xs text-ink-500">Arquivo: {arq.nome}</p>}
++          {msg?.tom === "erro" && <Alerta tom="erro">{msg.t}</Alerta>}
++          <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={() => { setVincular(false); setArq(null); }}>Voltar</button><button className="btn-primary" disabled={busy || !arq} onClick={enviarVinculo}>{busy ? "Vinculando…" : "Vincular XML"}</button></div>
++        </div>
++      </Modal>
+       <Modal aberto={cancel} onFechar={() => setCancel(false)} titulo="Cancelar NFS-e">
+         <div className="space-y-4">
+           <Alerta tom="aviso">O cancelamento é um evento fiscal e não pode ser desfeito. Confira os prazos do município.</Alerta>
+diff --git a/src/app/(app)/notas/page.tsx b/src/app/(app)/notas/page.tsx
+index cbf74cb..5f0159a 100644
+--- a/src/app/(app)/notas/page.tsx
++++ b/src/app/(app)/notas/page.tsx
+@@ -1,12 +1,12 @@
+ "use client";
+ import Link from "next/link";
+ import { useMemo, useState } from "react";
+-import { Download } from "lucide-react";
++import { Download, ExternalLink, FileDown } from "lucide-react";
+ import { where } from "firebase/firestore";
+ import JSZip from "jszip";
+ import { useApp } from "@/context/AuthContext";
+ import { useColecaoQ, orderBy, limit } from "@/lib/useColecao";
+-import { api, salvarBlob } from "@/lib/api";
++import { api, baixarArquivo, salvarBlob } from "@/lib/api";
+ import { Alerta, Carregando, SeloStatus, Titulo, Vazio } from "@/components/ui";
+ import { formatarData } from "@/lib/formatos";
+ import { formatarMoeda } from "@/lib/nfse/util";
+@@ -28,6 +28,10 @@ export default function Notas() {
+   }), [dados, status, q, de, ate]);
+   const total = lista.filter((n) => n.status === "autorizada").reduce((a, n) => a + (n.valor || 0), 0);
+ 
++  async function baixarPdf(n: any) {
++    setMsg("");
++    try { await baixarArquivo(`/api/e/${escritorioId}/notas/${n.id}/danfse`, `DANFSe-${n.numeroNfse || n.id}.pdf`); } catch (e: any) { setMsg(e.message); }
++  }
+   async function exportarXml() {
+     const alvo = lista.filter((n) => n.status === "autorizada" || n.status === "cancelada");
+     if (!alvo.length) return setMsg("Nenhuma nota autorizada/cancelada no filtro.");
+@@ -56,7 +60,7 @@ export default function Notas() {
+       {erro && <Alerta tom="erro">{erro}</Alerta>}
+       <div className="card overflow-x-auto">
+         {carregando ? <Carregando /> : lista.length === 0 ? <Vazio titulo="Nenhuma nota encontrada" /> : (
+-          <table className="w-full"><thead><tr><th className="th">Nº</th><th className="th">Data</th>{todas && <th className="th">Empresa</th>}<th className="th">Tomador</th><th className="th text-right">Valor</th><th className="th">Status</th></tr></thead>
++          <table className="w-full"><thead><tr><th className="th">Nº</th><th className="th">Data</th>{todas && <th className="th">Empresa</th>}<th className="th">Tomador</th><th className="th text-right">Valor</th><th className="th">Status</th><th className="th text-center">PDF</th></tr></thead>
+             <tbody>{lista.map((n) => (
+               <tr key={n.id} className="hover:bg-ink-50">
+                 <td className="td"><Link className="font-semibold text-brand-800 hover:underline" href={`/notas/${n.id}`}>{n.numeroNfse || "—"}</Link></td>
+@@ -65,6 +69,9 @@ export default function Notas() {
+                 <td className="td">{n.tomador?.nome || "Não identificado"}</td>
+                 <td className="td text-right tabular-nums">{formatarMoeda(n.valor || 0)}</td>
+                 <td className="td"><SeloStatus status={n.status} /></td>
++                <td className="td text-center">{(n.status === "autorizada" || n.status === "cancelada") && (n.xmlNfse
++                  ? <button type="button" className="p-1.5 rounded-md text-brand-800 hover:bg-brand-50" title="Baixar PDF (DANFSe)" aria-label="Baixar PDF" onClick={() => baixarPdf(n)}><FileDown size={16} /></button>
++                  : n.linkPrefeitura ? <a className="inline-flex p-1.5 rounded-md text-brand-800 hover:bg-brand-50" href={n.linkPrefeitura} target="_blank" rel="noopener noreferrer" title="Abrir PDF na Prefeitura" aria-label="Abrir PDF na Prefeitura"><ExternalLink size={16} /></a> : null)}</td>
+               </tr>))}</tbody></table>
+         )}
+       </div>
+diff --git a/src/app/api/e/[eid]/notas/[nid]/vincular/route.ts b/src/app/api/e/[eid]/notas/[nid]/vincular/route.ts
+new file mode 100644
+index 0000000..fe2ac91
+--- /dev/null
++++ b/src/app/api/e/[eid]/notas/[nid]/vincular/route.ts
+@@ -0,0 +1,15 @@
++import { ApiError, exigirMembro, idValido, lerJson, responder } from "@/server/http";
++import { vincularXmlANota } from "@/server/importacao";
++
++export const runtime = "nodejs";
++
++/** Vincula o XML da NFS-e emitida no portal do governo a uma nota rejeitada deste painel. */
++export async function POST(req: Request, { params }: { params: Promise<{ eid: string; nid: string }> }) {
++  return responder(async () => {
++    const { eid, nid } = await params;
++    const s = await exigirMembro(req, eid, ["admin", "operador"]);
++    if (!idValido(nid)) throw new ApiError(400, "Nota inválida.");
++    const { xml } = await lerJson<{ xml?: string }>(req);
++    return vincularXmlANota({ escritorioId: eid, notaId: nid, uid: s.uid, xml: String(xml || "") });
++  });
++}
+diff --git a/src/lib/nfse/vinculo.ts b/src/lib/nfse/vinculo.ts
+new file mode 100644
+index 0000000..89d46cd
+--- /dev/null
++++ b/src/lib/nfse/vinculo.ts
+@@ -0,0 +1,17 @@
++/** Conferência para vincular o XML de uma NFS-e emitida no portal do governo a uma nota rejeitada do painel. Módulo puro. */
++import { apenasDigitos } from "./util";
++
++export interface NotaParaVinculo { status?: string; emissor?: string; empresaCnpj?: string; ambiente?: string; valor?: number; tomador?: { cpfCnpj?: string } }
++export interface NfseLida { chave: string; numero: string; ambiente: string; valorServico: number; prestador: { cnpj: string }; tomador: { doc: string } }
++
++/** Devolve a mensagem de erro, ou null se o XML corresponde à nota. */
++export function conferirVinculo(nota: NotaParaVinculo, r: NfseLida): string | null {
++  if (nota.emissor === "paulistana") return "Notas da Nota Paulistana não podem ser vinculadas por XML do Emissor Nacional.";
++  if (nota.status !== "rejeitada" && nota.status !== "erro") return "Só é possível vincular o XML a uma nota rejeitada ou com falha.";
++  if (apenasDigitos(r.prestador.cnpj) !== apenasDigitos(nota.empresaCnpj)) return "O prestador do XML não é a empresa desta nota.";
++  if (nota.ambiente && r.ambiente && nota.ambiente !== r.ambiente) return `O XML é de ${r.ambiente === "producao" ? "produção" : "produção restrita"}, mas a nota é de ${nota.ambiente === "producao" ? "produção" : "produção restrita"}.`;
++  const tNota = apenasDigitos(nota.tomador?.cpfCnpj), tXml = apenasDigitos(r.tomador.doc);
++  if (tNota && tNota !== tXml) return "O tomador do XML (CPF/CNPJ) é diferente do tomador desta nota.";
++  if (Math.abs((nota.valor ?? 0) - r.valorServico) > 0.005) return `O valor do XML (R$ ${r.valorServico.toFixed(2).replace(".", ",")}) é diferente do valor desta nota.`;
++  return null;
++}
+diff --git a/src/server/importacao.ts b/src/server/importacao.ts
+index 8824834..a4556b0 100644
+--- a/src/server/importacao.ts
++++ b/src/server/importacao.ts
+@@ -2,6 +2,8 @@ import "server-only";
+ import { adminDb, FieldValue } from "./firebaseAdmin";
+ import { lerNfse } from "@/lib/nfse/xml/ler-nfse";
+ import { apenasDigitos } from "@/lib/nfse/util";
++import { conferirVinculo } from "@/lib/nfse/vinculo";
++import { ApiError } from "./http";
+ import type { Empresa } from "@/lib/nfse/types";
+ 
+ export interface ResultadoImportacao { arquivo: string; status: "importada" | "duplicada" | "erro"; mensagem: string; numero?: string }
+@@ -37,3 +39,26 @@ export async function importarXmls(p: { escritorioId: string; uid: string; arqui
+   }
+   return out;
+ }
++
++/** Vincula o XML de uma NFS-e emitida no portal do governo a uma nota rejeitada do painel (mesma empresa, tomador e valor). */
++export async function vincularXmlANota(p: { escritorioId: string; notaId: string; uid: string; xml: string }) {
++  const db = adminDb();
++  if (!p.xml || p.xml.length > 400_000) throw new ApiError(400, "Arquivo vazio ou grande demais (máx. 400 KB).");
++  if (/<!DOCTYPE|<!ENTITY/i.test(p.xml)) throw new ApiError(400, "XML com declaração DOCTYPE/ENTITY não é aceito.");
++  const ref = db.doc(`escritorios/${p.escritorioId}/notas/${p.notaId}`);
++  const snap = await ref.get();
++  if (!snap.exists) throw new ApiError(404, "Nota não encontrada.");
++  const nota = snap.data()!;
++  let r;
++  try { r = lerNfse(p.xml); } catch (e) { throw new ApiError(400, `Não foi possível ler o XML: ${(e as Error).message}`); }
++  const erro = conferirVinculo(nota as any, r);
++  if (erro) throw new ApiError(400, erro);
++  const ja = await db.collection(`escritorios/${p.escritorioId}/notas`).where("chaveAcesso", "==", r.chave).limit(1).get();
++  if (!ja.empty) throw new ApiError(409, `Esta NFS-e (nº ${r.numero}) já está no histórico (provavelmente importada). A nota importada já está autorizada e tem o PDF; esta nota rejeitada não precisa ser vinculada.`);
++  await ref.update({
++    status: "autorizada", chaveAcesso: r.chave, numeroNfse: r.numero, xmlNfse: p.xml, erros: [], alertas: [],
++    resumo: `NFS-e nº ${r.numero} emitida no portal do governo e vinculada a esta nota.`,
++    origem: "vinculada", vinculadaEm: FieldValue.serverTimestamp(), vinculadaPor: p.uid, processandoDesde: FieldValue.delete(), atualizadoEm: FieldValue.serverTimestamp(),
++  });
++  return { numero: r.numero, resumo: `NFS-e nº ${r.numero} vinculada.` };
++}
+diff --git a/tests/vinculo.test.ts b/tests/vinculo.test.ts
+new file mode 100644
+index 0000000..78449d3
+--- /dev/null
++++ b/tests/vinculo.test.ts
+@@ -0,0 +1,18 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { conferirVinculo, type NfseLida, type NotaParaVinculo } from "../src/lib/nfse/vinculo";
++
++const nota: NotaParaVinculo = { status: "rejeitada", empresaCnpj: "26.569.397/0001-20", ambiente: "producao", valor: 14216, tomador: { cpfCnpj: "28170790867" } };
++const xml: NfseLida = { chave: "X", numero: "15", ambiente: "producao", valorServico: 14216, prestador: { cnpj: "26569397000120" }, tomador: { doc: "281.707.908-67" } };
++
++test("vínculo: confere prestador, ambiente, tomador e valor", () => {
++  assert.equal(conferirVinculo(nota, xml), null);
++  assert.equal(conferirVinculo({ ...nota, status: "erro" }, xml), null);
++  assert.match(conferirVinculo({ ...nota, status: "autorizada" }, xml)!, /rejeitada ou com falha/);
++  assert.match(conferirVinculo({ ...nota, emissor: "paulistana" }, xml)!, /Paulistana/);
++  assert.match(conferirVinculo(nota, { ...xml, prestador: { cnpj: "11111111000191" } })!, /prestador/);
++  assert.match(conferirVinculo(nota, { ...xml, ambiente: "homologacao" })!, /produção restrita/);
++  assert.match(conferirVinculo(nota, { ...xml, tomador: { doc: "99999999999" } })!, /tomador/);
++  assert.match(conferirVinculo(nota, { ...xml, valorServico: 14216.5 })!, /valor/);
++  assert.equal(conferirVinculo({ ...nota, tomador: undefined }, xml), null); // nota sem tomador identificado
++});

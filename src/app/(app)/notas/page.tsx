@@ -1,12 +1,12 @@
 "use client";
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { Download } from "lucide-react";
+import { Download, ExternalLink, FileDown } from "lucide-react";
 import { where } from "firebase/firestore";
 import JSZip from "jszip";
 import { useApp } from "@/context/AuthContext";
 import { useColecaoQ, orderBy, limit } from "@/lib/useColecao";
-import { api, salvarBlob } from "@/lib/api";
+import { api, baixarArquivo, salvarBlob } from "@/lib/api";
 import { Alerta, Carregando, SeloStatus, Titulo, Vazio } from "@/components/ui";
 import { formatarData } from "@/lib/formatos";
 import { formatarMoeda } from "@/lib/nfse/util";
@@ -28,6 +28,10 @@ export default function Notas() {
   }), [dados, status, q, de, ate]);
   const total = lista.filter((n) => n.status === "autorizada").reduce((a, n) => a + (n.valor || 0), 0);
 
+  async function baixarPdf(n: any) {
+    setMsg("");
+    try { await baixarArquivo(`/api/e/${escritorioId}/notas/${n.id}/danfse`, `DANFSe-${n.numeroNfse || n.id}.pdf`); } catch (e: any) { setMsg(e.message); }
+  }
   async function exportarXml() {
     const alvo = lista.filter((n) => n.status === "autorizada" || n.status === "cancelada");
     if (!alvo.length) return setMsg("Nenhuma nota autorizada/cancelada no filtro.");
@@ -56,7 +60,7 @@ export default function Notas() {
       {erro && <Alerta tom="erro">{erro}</Alerta>}
       <div className="card overflow-x-auto">
         {carregando ? <Carregando /> : lista.length === 0 ? <Vazio titulo="Nenhuma nota encontrada" /> : (
-          <table className="w-full"><thead><tr><th className="th">Nº</th><th className="th">Data</th>{todas && <th className="th">Empresa</th>}<th className="th">Tomador</th><th className="th text-right">Valor</th><th className="th">Status</th></tr></thead>
+          <table className="w-full"><thead><tr><th className="th">Nº</th><th className="th">Data</th>{todas && <th className="th">Empresa</th>}<th className="th">Tomador</th><th className="th text-right">Valor</th><th className="th">Status</th><th className="th text-center">PDF</th></tr></thead>
             <tbody>{lista.map((n) => (
               <tr key={n.id} className="hover:bg-ink-50">
                 <td className="td"><Link className="font-semibold text-brand-800 hover:underline" href={`/notas/${n.id}`}>{n.numeroNfse || "—"}</Link></td>
@@ -65,6 +69,9 @@ export default function Notas() {
                 <td className="td">{n.tomador?.nome || "Não identificado"}</td>
                 <td className="td text-right tabular-nums">{formatarMoeda(n.valor || 0)}</td>
                 <td className="td"><SeloStatus status={n.status} /></td>
+                <td className="td text-center">{(n.status === "autorizada" || n.status === "cancelada") && (n.xmlNfse
+                  ? <button type="button" className="p-1.5 rounded-md text-brand-800 hover:bg-brand-50" title="Baixar PDF (DANFSe)" aria-label="Baixar PDF" onClick={() => baixarPdf(n)}><FileDown size={16} /></button>
+                  : n.linkPrefeitura ? <a className="inline-flex p-1.5 rounded-md text-brand-800 hover:bg-brand-50" href={n.linkPrefeitura} target="_blank" rel="noopener noreferrer" title="Abrir PDF na Prefeitura" aria-label="Abrir PDF na Prefeitura"><ExternalLink size={16} /></a> : null)}</td>
               </tr>))}</tbody></table>
         )}
       </div>
