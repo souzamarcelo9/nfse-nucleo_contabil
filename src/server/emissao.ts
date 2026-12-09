@@ -12,6 +12,7 @@ import { montarIdDps } from "@/lib/nfse/layouts/dps-1.01";
 import { faltasEnderecoNacional, normalizarEndereco, normalizarInscricaoMunicipal } from "@/lib/nfse/tomador";
 import { municipioPorIbge } from "@/lib/nfse/municipios";
 import { servicoPorCodigo, restricaoServico } from "@/lib/nfse/servicos";
+import { eventoObrigatorio, eventoPermitido, normalizarEvento } from "@/lib/nfse/evento";
 import { apenasDigitos, textoLivre, validarCpfCnpj } from "@/lib/nfse/util";
 import type { Ambiente, EntradaEmissao, Empresa } from "@/lib/nfse/types";
 
@@ -41,12 +42,16 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
   const dCompet = e.dCompet && /^\d{4}-\d{2}-\d{2}$/.test(e.dCompet) ? e.dCompet : undefined;
   let endereco, inscricaoMunicipal;
   try { endereco = normalizarEndereco(e.tomador?.endereco); inscricaoMunicipal = normalizarInscricaoMunicipal(e.tomador?.inscricaoMunicipal); } catch (err) { throw new ApiError(400, (err as Error).message); }
+  let atvEvento;
+  if (eventoObrigatorio(serv) || (eventoPermitido(serv) && e.atvEvento)) {
+    try { atvEvento = normalizarEvento(e.atvEvento); } catch (err) { throw new ApiError(400, (err as Error).message); }
+  }
   const faltas = faltasEnderecoNacional(endereco);
   if (faltas.length) throw new ApiError(400, `Endereço do tomador incompleto: informe ${faltas.join(", ")} (ou deixe o endereço em branco).`);
   return {
     chaveIdempotencia: e.chaveIdempotencia,
     tomador: { cpfCnpj: doc, nome: textoLivre(e.tomador?.nome, 150), email: String(e.tomador?.email || "").trim().slice(0, 80), fone: apenasDigitos(e.tomador?.fone), ...(inscricaoMunicipal ? { inscricaoMunicipal } : {}), ...(endereco ? { endereco } : {}) },
-    cTribNac: serv.c, cTribMun: mun, discriminacao: disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true, dCompet,
+    cTribNac: serv.c, cTribMun: mun, discriminacao: disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true, dCompet, ...(atvEvento ? { atvEvento } : {}),
   };
 }
 
@@ -92,7 +97,7 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
       empresaId: p.empresaId, empresaCnpj: empresa.cnpj, empresaNome: empresa.razaoSocial, ambiente, status: "processando",
       processandoDesde: FieldValue.serverTimestamp(),
       tomador: entrada.tomador, servico: { cTribNac: entrada.cTribNac, cTribMun: entrada.cTribMun || "", descricao: servicoPorCodigo(entrada.cTribNac)?.d || "" },
-      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido,
+      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido, atvEvento: entrada.atvEvento ?? null,
       competencia: entrada.dCompet || null, criadoPor: n?.criadoPor || p.uid, ...(n ? {} : { criadoEm: FieldValue.serverTimestamp() }),
     }, { merge: true });
     return { reaproveitada, dpsExistente: reaproveitada ? n!.dps : null };

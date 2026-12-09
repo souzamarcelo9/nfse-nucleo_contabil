@@ -1,0 +1,339 @@
+diff --git a/src/app/(app)/emitir/page.tsx b/src/app/(app)/emitir/page.tsx
+index 923bdf9..702a13e 100644
+--- a/src/app/(app)/emitir/page.tsx
++++ b/src/app/(app)/emitir/page.tsx
+@@ -16,8 +16,10 @@ import { AMBIENTES } from "@/lib/nfse/types";
+ import { DICAS_ERROS } from "@/lib/nfse/providers/nacional/erros";
+ import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
+ import { EnderecoCampos } from "@/components/EnderecoCampos";
++import { EventoCampos } from "@/components/EventoCampos";
++import { EVENTO_VAZIO, eventoObrigatorio, normalizarEvento } from "@/lib/nfse/evento";
+ import { ENDERECO_VAZIO, faltasEnderecoNacional, normalizarEndereco } from "@/lib/nfse/tomador";
+-import type { EnderecoTomador } from "@/lib/nfse/types";
++import type { AtvEvento, EnderecoTomador } from "@/lib/nfse/types";
+ 
+ const PASSOS = ["Pessoas", "Serviço", "Valores", "Revisão"];
+ const novoId = () => (crypto.randomUUID?.() || `${Date.now()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").padEnd(24, "0");
+@@ -29,6 +31,7 @@ export default function Emitir() {
+   const chave = useRef(novoId());
+   const [t, setT] = useState<{ cpfCnpj: string; nome: string; email: string; fone: string; im: string; end: EnderecoTomador }>({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } });
+   const [serv, setServ] = useState<ServicoNacional | null>(null);
++  const [ev, setEv] = useState<AtvEvento>({ ...EVENTO_VAZIO });
+   const [cTribMun, setCTribMun] = useState<string | null>(null);
+   const [disc, setDisc] = useState(""); const [valor, setValor] = useState(""); const [issRetido, setIssRetido] = useState(false);
+   const [dCompet, setDCompet] = useState(hojeSaoPaulo());
+@@ -79,7 +82,12 @@ export default function Emitir() {
+       const faltas = ePau ? [] : faltasEnderecoNacional(normalizarEndereco(t.end));
+       return faltas.length ? `Endereço do tomador incompleto: informe ${faltas.join(", ")} (ou deixe o endereço em branco).` : "";
+     },
+-    () => (ePau ? (pauOk ? "" : "Informe o código do serviço (5 dígitos), a alíquota do ISS (0,01 a 5%), o NBS (9), o cClassTrib (6) e o cIndOp (6).") : serv ? "" : "Escolha o serviço."),
++    () => {
++      if (ePau) return pauOk ? "" : "Informe o código do serviço (5 dígitos), a alíquota do ISS (0,01 a 5%), o NBS (9), o cClassTrib (6) e o cIndOp (6).";
++      if (!serv) return "Escolha o serviço.";
++      if (eventoObrigatorio(serv)) { try { normalizarEvento(ev); } catch (e: any) { return e.message; } }
++      return "";
++    },
+     () => (valorNum > 0 && disc.trim() && (ePau || /^\d{3}$/.test(mun)) ? "" : ePau ? "Informe o valor e a discriminação." : "Informe valor, discriminação e o código complementar (3 dígitos)."),
+     () => "",
+   ];
+@@ -103,14 +111,14 @@ export default function Emitir() {
+   async function emitir() {
+     setConfirmar(false); setBusy(true); setErro(""); setResultado(null);
+     try {
+-      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
++      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
+       setResultado(r);
+       if (r.status === "autorizada" && salvarCliente && doc && !clientes.dados.some((c) => (c.cpfCnpj || "") === doc)) {
+         await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, inscricaoMunicipal: t.im.replace(/\D/g, ""), endereco: normalizarEndereco(t.end) ?? null, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
+       }
+     } catch (e: any) { setErro(e.message); setResultado(e.dados || null); } finally { setBusy(false); }
+   }
+-  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); }
++  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); setEv({ ...EVENTO_VAZIO }); }
+ 
+   if (resultado?.status === "autorizada" || resultado?.status === "validada") return (
+     <div className="card p-8 text-center space-y-4 max-w-xl mx-auto">
+@@ -185,6 +193,7 @@ export default function Emitir() {
+             </div>
+           )}
+           {conf && <Alerta tom={conf.tom}>{conf.t}</Alerta>}
++          {!ePau && eventoObrigatorio(serv) && <EventoCampos valor={ev} onChange={setEv} onErro={setErro} />}
+           <Campo rotulo="Discriminação do serviço" dica={`${disc.length}/1000`}><textarea className="input" rows={5} maxLength={1000} value={disc} onChange={(e) => setDisc(e.target.value)} placeholder="Ex.: Serviços de consultoria prestados em outubro/2026." /></Campo>
+           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={issRetido} onChange={(e) => setIssRetido(e.target.checked)} /> ISS retido pelo tomador</label>
+           {ePau && (
+@@ -200,6 +209,7 @@ export default function Emitir() {
+             <div><dt className="label">Prestador</dt><dd>{empresa.razaoSocial}<br /><span className="text-ink-500">{mascaraCpfCnpj(empresa.cnpj)}</span></dd></div>
+             <div><dt className="label">Tomador</dt><dd>{t.nome || "Não identificado"}<br /><span className="text-ink-500">{doc ? mascaraCpfCnpj(doc) : ""}</span>{t.end.logradouro && <><br /><span className="text-ink-500">{[t.end.logradouro, t.end.numero, t.end.complemento, t.end.bairro].filter(Boolean).join(", ")} — {[t.end.municipio, t.end.uf].filter(Boolean).join("/")} {t.end.cep}</span></>}</dd></div>
+             <div className="sm:col-span-2"><dt className="label">Serviço</dt><dd>{ePau ? `Código ${pau?.codigoServico} da Prefeitura · ISS ${pau?.aliquota}%` : <>{serv && `${formatarCodigoServico(serv.c)} — ${serv.d}`} <span className="text-ink-500">(compl. {mun})</span></>}</dd></div>
++            {!ePau && eventoObrigatorio(serv) && <div className="sm:col-span-2"><dt className="label">Evento</dt><dd>{ev.nome} <span className="text-ink-500">({ev.dtIni.split("-").reverse().join("/")} a {ev.dtFim.split("-").reverse().join("/")}{ev.idAtvEvt ? ` · código ${ev.idAtvEvt}` : ev.endereco?.logradouro ? ` · ${[ev.endereco.logradouro, ev.endereco.numero, ev.endereco.bairro].filter(Boolean).join(", ")} — ${[ev.endereco.municipio, ev.endereco.uf].filter(Boolean).join("/")}` : ""})</span></dd></div>}
+             <div className="sm:col-span-2"><dt className="label">Discriminação</dt><dd className="whitespace-pre-wrap">{disc}</dd></div>
+             <div><dt className="label">Valor</dt><dd className="text-lg font-bold text-brand-900">{formatarMoeda(valorNum)}</dd></div>
+             <div><dt className="label">Competência · ISS retido</dt><dd>{ePau ? "data da emissão" : dCompet.split("-").reverse().join("/")} · {issRetido ? "Sim" : "Não"}</dd></div>
+diff --git a/src/components/EventoCampos.tsx b/src/components/EventoCampos.tsx
+new file mode 100644
+index 0000000..a802511
+--- /dev/null
++++ b/src/components/EventoCampos.tsx
+@@ -0,0 +1,34 @@
++"use client";
++import { useState } from "react";
++import { Campo } from "@/components/ui";
++import { EnderecoCampos } from "@/components/EnderecoCampos";
++import { ENDERECO_VAZIO } from "@/lib/nfse/tomador";
++import type { AtvEvento, EnderecoTomador } from "@/lib/nfse/types";
++
++/** Grupo "Atividade / evento" exigido nos serviços do item 12 da lista (espetáculos, shows, eventos, recreação...). */
++export function EventoCampos({ valor, onChange, onErro }: { valor: AtvEvento; onChange: (e: AtvEvento) => void; onErro?: (m: string) => void }) {
++  const [modo, setModo] = useState<"endereco" | "codigo">(valor.idAtvEvt ? "codigo" : "endereco");
++  const set = (p: Partial<AtvEvento>) => onChange({ ...valor, ...p });
++  return (
++    <div className="rounded-lg border border-brand-100 bg-brand-50/40 p-4 space-y-3">
++      <div>
++        <p className="font-medium text-sm">Atividade / evento</p>
++        <p className="text-xs text-ink-500">Este serviço exige a identificação do evento na nota (regra do Emissor Nacional para o item 12 da lista de serviços).</p>
++      </div>
++      <Campo rotulo="Nome do evento" dica={`${valor.nome.length}/255`}><input className="input" maxLength={255} value={valor.nome} onChange={(e) => set({ nome: e.target.value })} /></Campo>
++      <div className="grid grid-cols-2 gap-3">
++        <Campo rotulo="Data de início"><input type="date" className="input" value={valor.dtIni} onChange={(e) => set({ dtIni: e.target.value, dtFim: valor.dtFim && valor.dtFim < e.target.value ? e.target.value : valor.dtFim })} /></Campo>
++        <Campo rotulo="Data de fim"><input type="date" className="input" min={valor.dtIni || undefined} value={valor.dtFim} onChange={(e) => set({ dtFim: e.target.value })} /></Campo>
++      </div>
++      <div className="flex gap-4 text-sm">
++        <label className="flex items-center gap-2"><input type="radio" checked={modo === "endereco"} onChange={() => { setModo("endereco"); set({ idAtvEvt: "" }); }} /> Informar o endereço do evento</label>
++        <label className="flex items-center gap-2"><input type="radio" checked={modo === "codigo"} onChange={() => { setModo("codigo"); set({ endereco: undefined }); }} /> Tenho o código do evento da prefeitura</label>
++      </div>
++      {modo === "codigo"
++        ? <Campo rotulo="Código do evento (da prefeitura)" dica="Até 30 caracteres, conforme o município onde o evento ocorre."><input className="input sm:max-w-xs" maxLength={30} value={valor.idAtvEvt || ""} onChange={(e) => set({ idAtvEvt: e.target.value })} /></Campo>
++        : <div><span className="label">Local do evento</span>
++            <EnderecoCampos valor={(valor.endereco || ENDERECO_VAZIO) as EnderecoTomador} onChange={(endereco) => set({ endereco })} onErro={onErro} />
++            <p className="text-xs text-ink-500 mt-2">O município do endereço passa a ser o local da prestação do serviço na nota.</p></div>}
++    </div>
++  );
++}
+diff --git a/src/lib/nfse/evento.ts b/src/lib/nfse/evento.ts
+new file mode 100644
+index 0000000..ee8e1ff
+--- /dev/null
++++ b/src/lib/nfse/evento.ts
+@@ -0,0 +1,30 @@
++/** Grupo "Atividade/Evento" (atvEvento) da DPS — módulo puro, usado no navegador e no servidor. */
++import { apenasDigitos, textoLivre } from "./util";
++import { normalizarEndereco } from "./tomador";
++import type { AtvEvento, EnderecoTomador } from "./types";
++
++export const EVENTO_VAZIO: AtvEvento = { nome: "", dtIni: "", dtFim: "", idAtvEvt: "", endereco: undefined };
++
++/** Item 12 da lista (diversões, lazer, entretenimento) exige o grupo (E0390); fora dele só o 99.01.01 pode informá-lo (E0392). */
++export const eventoObrigatorio = (s?: { it: number; g: string | null } | null) => !!s && s.g === "atvEvento";
++export const eventoPermitido = (s?: { c: string; it: number; g: string | null } | null) => !!s && (s.g === "atvEvento" || s.c === "990101");
++
++const dataValida = (v: string) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v + "T00:00:00Z"));
++
++/** Normaliza e valida. Lança Error com mensagem para o usuário. */
++export function normalizarEvento(e: Partial<AtvEvento> | undefined | null): AtvEvento {
++  const nome = textoLivre(e?.nome, 255);
++  if (!nome) throw new Error("Informe o nome do evento.");
++  const dtIni = String(e?.dtIni || ""), dtFim = String(e?.dtFim || "");
++  if (!dataValida(dtIni) || !dataValida(dtFim)) throw new Error("Informe a data de início e a de fim do evento.");
++  if (dtFim < dtIni) throw new Error("A data de fim do evento não pode ser anterior à de início.");
++  const id = textoLivre(e?.idAtvEvt, 30);
++  if (id) return { nome, dtIni, dtFim, idAtvEvt: id };
++  const end = normalizarEndereco(e?.endereco);
++  const falta = !end ? ["CEP", "logradouro", "bairro"] : [!end.cep && "CEP", !end.logradouro && "logradouro", !end.bairro && "bairro", !end.codigoMunicipio && "município (código IBGE)"].filter(Boolean) as string[];
++  if (falta.length) throw new Error(`Identifique o local do evento: informe o código do evento da prefeitura ou o endereço (falta ${falta.join(", ")}).`);
++  return { nome, dtIni, dtFim, endereco: end as EnderecoTomador };
++}
++
++/** Município (IBGE) onde o evento acontece, quando informado pelo endereço: vira o local da prestação. */
++export const municipioDoEvento = (e?: AtvEvento): string => (e?.endereco ? apenasDigitos(e.endereco.codigoMunicipio) : "");
+diff --git a/src/lib/nfse/layouts/dps-1.01.ts b/src/lib/nfse/layouts/dps-1.01.ts
+index 94021fa..602938f 100644
+--- a/src/lib/nfse/layouts/dps-1.01.ts
++++ b/src/lib/nfse/layouts/dps-1.01.ts
+@@ -12,7 +12,7 @@
+  */
+ import { apenasDigitos, dec2, esc, textoLivre } from "../util";
+ import { blocosDoRegime } from "../regimes";
+-import type { Ambiente, Empresa, TomadorNota } from "../types";
++import type { AtvEvento, Ambiente, Empresa, TomadorNota } from "../types";
+ 
+ export const NS_NFSE = "http://www.sped.fazenda.gov.br/nfse";
+ export const VERSAO_LEIAUTE = "1.01";
+@@ -42,6 +42,8 @@ export interface ParametrosDps {
+   valor: number;
+   issRetido: boolean;
+   tomador: Partial<TomadorNota>;
++  /** Grupo Atividade/Evento (serviços do item 12). */
++  atvEvento?: AtvEvento;
+   /** Campos que só os esquemas mais novos da Sefin aceitam (a produção restrita já exige; a produção pode ainda recusar). */
+   esquema?: EsquemaDps;
+ }
+@@ -91,7 +93,12 @@ export function montarDpsXml(p: ParametrosDps): string {
+     : "";
+ 
+   const im = apenasDigitos(e.inscricaoMunicipal);
+-  return `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infDPS Id="${id}"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${p.dhEmi}</dhEmi><verAplic>${VER_APLIC}</verAplic><serie>${serie}</serie><nDPS>${p.nDPS}</nDPS><dCompet>${p.dCompet}</dCompet><tpEmit>1</tpEmit>${p.esquema?.finNFSe === false ? "" : "<finNFSe>0</finNFSe>"}<cLocEmi>${cLocEmi}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ>${p.incluirIM && im && im.length <= 15 ? `<IM>${im}</IM>` : ""}${regTrib}</prest>${toma}${p.esquema?.indDest === false ? "" : "<indDest>0</indDest>"}<serv><locPrest><cLocPrestacao>${apenasDigitos(p.cLocPrestacao || cLocEmi)}</cLocPrestacao></locPrest><cServ><cTribNac>${cTribNac}</cTribNac>${cTribMun ? `<cTribMun>${cTribMun}</cTribMun>` : ""}<xDescServ>${esc(descricao)}</xDescServ></cServ></serv><valores><vServPrest><vServ>${dec2(valor)}</vServ></vServPrest>${trib}</valores></infDPS></DPS>`;
++  const ev = p.atvEvento;
++  const evEnd = ev?.endereco;
++  const eventoXml = ev
++    ? `<atvEvento><xNome>${esc(textoLivre(ev.nome, 255))}</xNome><dtIni>${ev.dtIni}</dtIni><dtFim>${ev.dtFim}</dtFim>${ev.idAtvEvt ? `<idAtvEvt>${esc(ev.idAtvEvt)}</idAtvEvt>` : evEnd ? `<end><CEP>${evEnd.cep}</CEP><xLgr>${esc(evEnd.logradouro)}</xLgr><nro>${esc(evEnd.numero || "S/N")}</nro>${evEnd.complemento ? `<xCpl>${esc(evEnd.complemento)}</xCpl>` : ""}<xBairro>${esc(evEnd.bairro)}</xBairro></end>` : ""}</atvEvento>`
++    : "";
++  return `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infDPS Id="${id}"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${p.dhEmi}</dhEmi><verAplic>${VER_APLIC}</verAplic><serie>${serie}</serie><nDPS>${p.nDPS}</nDPS><dCompet>${p.dCompet}</dCompet><tpEmit>1</tpEmit>${p.esquema?.finNFSe === false ? "" : "<finNFSe>0</finNFSe>"}<cLocEmi>${cLocEmi}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ>${p.incluirIM && im && im.length <= 15 ? `<IM>${im}</IM>` : ""}${regTrib}</prest>${toma}${p.esquema?.indDest === false ? "" : "<indDest>0</indDest>"}<serv><locPrest><cLocPrestacao>${apenasDigitos(p.cLocPrestacao || cLocEmi)}</cLocPrestacao></locPrest><cServ><cTribNac>${cTribNac}</cTribNac>${cTribMun ? `<cTribMun>${cTribMun}</cTribMun>` : ""}<xDescServ>${esc(descricao)}</xDescServ></cServ>${eventoXml}</serv><valores><vServPrest><vServ>${dec2(valor)}</vServ></vServPrest>${trib}</valores></infDPS></DPS>`;
+ }
+ 
+ /**
+diff --git a/src/lib/nfse/providers/nacional/index.ts b/src/lib/nfse/providers/nacional/index.ts
+index 7abd2c8..4b136c0 100644
+--- a/src/lib/nfse/providers/nacional/index.ts
++++ b/src/lib/nfse/providers/nacional/index.ts
+@@ -13,6 +13,7 @@
+  */
+ import { agoraSaoPaulo } from "../../util";
+ import { LAYOUTS, LAYOUT_PADRAO } from "../../layouts";
++import { municipioDoEvento } from "../../evento";
+ import { municipioPorIbge } from "../../municipios";
+ import { montarIdDps } from "../../layouts/dps-1.01";
+ import type { ProvedorNfse, ResultadoEmissao } from "../types";
+@@ -50,6 +51,8 @@ export const provedorNacional: ProvedorNfse = {
+       ambiente, dhEmi, dCompet: entrada.dCompet || data, empresa, nDPS: numero.nDPS, serie: numero.serie,
+       incluirIM, cTribNac: entrada.cTribNac, cTribMun, discriminacao: entrada.discriminacao,
+       valor: entrada.valor, issRetido: entrada.issRetido, tomador: entrada.tomador,
++      // Evento: o local da prestação é o município do endereço do evento (E0398 exige que o CEP pertença a ele).
++      atvEvento: entrada.atvEvento, cLocPrestacao: municipioDoEvento(entrada.atvEvento) || undefined,
+     });
+ 
+     let incluirIM = empresa.nfseEnviaIM === true;
+diff --git a/src/lib/nfse/servicos/index.ts b/src/lib/nfse/servicos/index.ts
+index 9afaa1f..962b9a3 100644
+--- a/src/lib/nfse/servicos/index.ts
++++ b/src/lib/nfse/servicos/index.ts
+@@ -44,7 +44,6 @@ export function servicoPorCodigo(c: string): ServicoNacional | undefined {
+ /** Motivo pelo qual um serviço não pode ser emitido nesta versão (ou null se pode). */
+ export function restricaoServico(s: ServicoNacional): string | null {
+   if (s.g === "obra") return "Exige o grupo de informações de obra (CNO/endereço) — ainda não suportado.";
+-  if (s.g === "atvEvento") return "Exige o grupo de informações de atividade/evento — ainda não suportado.";
+   if (s.c === "990101") return "Serviço sem incidência de ISSQN — ainda não suportado.";
+   return null;
+ }
+diff --git a/src/lib/nfse/types.ts b/src/lib/nfse/types.ts
+index 658ed7a..3f38482 100644
+--- a/src/lib/nfse/types.ts
++++ b/src/lib/nfse/types.ts
+@@ -85,6 +85,9 @@ export interface EnderecoTomador {
+   codigoMunicipio: string; // IBGE, 7 dígitos
+ }
+ 
++/** Grupo Atividade/Evento da DPS (obrigatório nos serviços do item 12 da LC 116). Identifica o local por código da prefeitura OU endereço. */
++export interface AtvEvento { nome: string; dtIni: string; dtFim: string; idAtvEvt?: string; endereco?: EnderecoTomador }
++
+ export interface TomadorNota {
+   cpfCnpj: string;
+   nome: string;
+@@ -111,6 +114,7 @@ export interface EntradaEmissao {
+   valor: number;
+   issRetido: boolean;
+   dCompet?: string; // AAAA-MM-DD (padrão: hoje)
++  atvEvento?: AtvEvento; // serviços do item 12 (eventos)
+   /** Só para empresas da Nota Paulistana (no lugar de cTribNac/cTribMun). */
+   paulistana?: {
+     codigoServico: string; aliquota: number; tipoRetencao: string; nbs: string; cClassTrib: string; cIndOp: string;
+diff --git a/src/server/emissao.ts b/src/server/emissao.ts
+index 5c8d74c..7c41a12 100644
+--- a/src/server/emissao.ts
++++ b/src/server/emissao.ts
+@@ -12,6 +12,7 @@ import { montarIdDps } from "@/lib/nfse/layouts/dps-1.01";
+ import { faltasEnderecoNacional, normalizarEndereco, normalizarInscricaoMunicipal } from "@/lib/nfse/tomador";
+ import { municipioPorIbge } from "@/lib/nfse/municipios";
+ import { servicoPorCodigo, restricaoServico } from "@/lib/nfse/servicos";
++import { eventoObrigatorio, eventoPermitido, normalizarEvento } from "@/lib/nfse/evento";
+ import { apenasDigitos, textoLivre, validarCpfCnpj } from "@/lib/nfse/util";
+ import type { Ambiente, EntradaEmissao, Empresa } from "@/lib/nfse/types";
+ 
+@@ -41,12 +42,16 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
+   const dCompet = e.dCompet && /^\d{4}-\d{2}-\d{2}$/.test(e.dCompet) ? e.dCompet : undefined;
+   let endereco, inscricaoMunicipal;
+   try { endereco = normalizarEndereco(e.tomador?.endereco); inscricaoMunicipal = normalizarInscricaoMunicipal(e.tomador?.inscricaoMunicipal); } catch (err) { throw new ApiError(400, (err as Error).message); }
++  let atvEvento;
++  if (eventoObrigatorio(serv) || (eventoPermitido(serv) && e.atvEvento)) {
++    try { atvEvento = normalizarEvento(e.atvEvento); } catch (err) { throw new ApiError(400, (err as Error).message); }
++  }
+   const faltas = faltasEnderecoNacional(endereco);
+   if (faltas.length) throw new ApiError(400, `Endereço do tomador incompleto: informe ${faltas.join(", ")} (ou deixe o endereço em branco).`);
+   return {
+     chaveIdempotencia: e.chaveIdempotencia,
+     tomador: { cpfCnpj: doc, nome: textoLivre(e.tomador?.nome, 150), email: String(e.tomador?.email || "").trim().slice(0, 80), fone: apenasDigitos(e.tomador?.fone), ...(inscricaoMunicipal ? { inscricaoMunicipal } : {}), ...(endereco ? { endereco } : {}) },
+-    cTribNac: serv.c, cTribMun: mun, discriminacao: disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true, dCompet,
++    cTribNac: serv.c, cTribMun: mun, discriminacao: disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true, dCompet, ...(atvEvento ? { atvEvento } : {}),
+   };
+ }
+ 
+@@ -92,7 +97,7 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
+       empresaId: p.empresaId, empresaCnpj: empresa.cnpj, empresaNome: empresa.razaoSocial, ambiente, status: "processando",
+       processandoDesde: FieldValue.serverTimestamp(),
+       tomador: entrada.tomador, servico: { cTribNac: entrada.cTribNac, cTribMun: entrada.cTribMun || "", descricao: servicoPorCodigo(entrada.cTribNac)?.d || "" },
+-      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido,
++      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido, atvEvento: entrada.atvEvento ?? null,
+       competencia: entrada.dCompet || null, criadoPor: n?.criadoPor || p.uid, ...(n ? {} : { criadoEm: FieldValue.serverTimestamp() }),
+     }, { merge: true });
+     return { reaproveitada, dpsExistente: reaproveitada ? n!.dps : null };
+diff --git a/tests/evento.test.ts b/tests/evento.test.ts
+new file mode 100644
+index 0000000..d29796d
+--- /dev/null
++++ b/tests/evento.test.ts
+@@ -0,0 +1,43 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { EMPRESA } from "./helpers";
++import { montarDpsXml } from "../src/lib/nfse/layouts/dps-1.01";
++import { eventoObrigatorio, eventoPermitido, municipioDoEvento, normalizarEvento } from "../src/lib/nfse/evento";
++import { restricaoServico, servicoPorCodigo } from "../src/lib/nfse/servicos";
++import type { AtvEvento } from "../src/lib/nfse/types";
++
++const END = { cep: "01310-100", logradouro: "Avenida Paulista & Cia", numero: "1000", complemento: "Salão 2", bairro: "Bela Vista", municipio: "São Paulo", uf: "SP", codigoMunicipio: "3550308" };
++const EV: Partial<AtvEvento> = { nome: "Festa de Fim de Ano", dtIni: "2026-12-20", dtFim: "2026-12-21", endereco: END };
++const base = { ambiente: "producao" as const, dhEmi: "2026-12-09T10:00:00-03:00", dCompet: "2026-12-09", nDPS: 5, incluirIM: false, cTribNac: "121701", cTribMun: "", discriminacao: "Animação", valor: 1200, issRetido: false, empresa: EMPRESA, tomador: { cpfCnpj: "21407072811", nome: "Mario" } };
++
++test("serviços do item 12 deixam de ser bloqueados e exigem o grupo; obra e 99.01.01 continuam bloqueados", () => {
++  const s = servicoPorCodigo("121701")!;
++  assert.equal(restricaoServico(s), null); assert.ok(eventoObrigatorio(s));
++  assert.ok(!eventoObrigatorio(servicoPorCodigo("040101"))); assert.ok(!eventoPermitido(servicoPorCodigo("040101")));
++  assert.ok(restricaoServico(servicoPorCodigo("990101")!));
++  assert.ok(eventoPermitido({ c: "990101", it: 99, g: null }));
++});
++
++test("normalizarEvento valida nome, datas e local", () => {
++  const n = normalizarEvento(EV);
++  assert.equal(n.endereco?.cep, "01310100"); assert.equal(municipioDoEvento(n), "3550308");
++  assert.throws(() => normalizarEvento({ ...EV, nome: " " }), /nome do evento/);
++  assert.throws(() => normalizarEvento({ ...EV, dtIni: "" }), /data de início/);
++  assert.throws(() => normalizarEvento({ ...EV, dtIni: "2026-12-22" }), /anterior/);
++  assert.throws(() => normalizarEvento({ ...EV, endereco: undefined }), /local do evento/);
++  assert.throws(() => normalizarEvento({ ...EV, endereco: { ...END, codigoMunicipio: "" } }), /IBGE/);
++  const c = normalizarEvento({ ...EV, endereco: undefined, idAtvEvt: "EVT-123" });
++  assert.equal(c.idAtvEvt, "EVT-123"); assert.equal(c.endereco, undefined);
++});
++
++test("DPS: <atvEvento> depois de <cServ>, com endereço (escape, S/N, sem xCpl vazio) ou código", () => {
++  const e = normalizarEvento(EV);
++  const x = montarDpsXml({ ...base, atvEvento: e, cLocPrestacao: municipioDoEvento(e) });
++  assert.match(x, /<\/cServ><atvEvento><xNome>Festa de Fim de Ano<\/xNome><dtIni>2026-12-20<\/dtIni><dtFim>2026-12-21<\/dtFim><end><CEP>01310100<\/CEP><xLgr>Avenida Paulista &amp; Cia<\/xLgr><nro>1000<\/nro><xCpl>Salão 2<\/xCpl><xBairro>Bela Vista<\/xBairro><\/end><\/atvEvento><\/serv>/);
++  assert.match(x, /<cLocPrestacao>3550308<\/cLocPrestacao>/);
++  const sn = montarDpsXml({ ...base, atvEvento: normalizarEvento({ ...EV, endereco: { ...END, numero: "", complemento: "" } }) });
++  assert.match(sn, /<nro>S\/N<\/nro><xBairro>/); assert.ok(!sn.includes("<xCpl>"));
++  const c = montarDpsXml({ ...base, atvEvento: normalizarEvento({ ...EV, endereco: undefined, idAtvEvt: "EVT-123" }) });
++  assert.match(c, /<dtFim>2026-12-21<\/dtFim><idAtvEvt>EVT-123<\/idAtvEvt><\/atvEvento>/); assert.ok(!c.includes("<end><CEP>"));
++  assert.ok(!montarDpsXml(base).includes("atvEvento"));
++});
+diff --git a/tests/nfse.test.ts b/tests/nfse.test.ts
+index f28a338..4e96f5c 100644
+--- a/tests/nfse.test.ts
++++ b/tests/nfse.test.ts
+@@ -97,7 +97,7 @@ test("catálogo nacional: 337 códigos, 6 dígitos, busca por código e texto",
+   assert.equal(buscarServicos("psicologia")[0].c, "041601");
+   assert.ok(buscarServicos("medicina").some((s) => s.c === "040101"));
+   assert.equal(restricaoServico(servicoPorCodigo("171901")!), null);
+-  assert.ok(SERVICOS.filter((s) => restricaoServico(s)).length >= 32);
++  assert.equal(SERVICOS.filter((s) => restricaoServico(s)).length, 14); // 13 de obra + 99.01.01 (eventos agora são suportados)
+ });
+ 
+ test("CPF/CNPJ e horário de São Paulo", () => {

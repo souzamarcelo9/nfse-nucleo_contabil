@@ -44,7 +44,6 @@ export function servicoPorCodigo(c: string): ServicoNacional | undefined {
 /** Motivo pelo qual um serviço não pode ser emitido nesta versão (ou null se pode). */
 export function restricaoServico(s: ServicoNacional): string | null {
   if (s.g === "obra") return "Exige o grupo de informações de obra (CNO/endereço) — ainda não suportado.";
-  if (s.g === "atvEvento") return "Exige o grupo de informações de atividade/evento — ainda não suportado.";
   if (s.c === "990101") return "Serviço sem incidência de ISSQN — ainda não suportado.";
   return null;
 }

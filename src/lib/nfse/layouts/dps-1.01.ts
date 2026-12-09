@@ -12,7 +12,7 @@
  */
 import { apenasDigitos, dec2, esc, textoLivre } from "../util";
 import { blocosDoRegime } from "../regimes";
-import type { Ambiente, Empresa, TomadorNota } from "../types";
+import type { AtvEvento, Ambiente, Empresa, TomadorNota } from "../types";
 
 export const NS_NFSE = "http://www.sped.fazenda.gov.br/nfse";
 export const VERSAO_LEIAUTE = "1.01";
@@ -42,6 +42,8 @@ export interface ParametrosDps {
   valor: number;
   issRetido: boolean;
   tomador: Partial<TomadorNota>;
+  /** Grupo Atividade/Evento (serviços do item 12). */
+  atvEvento?: AtvEvento;
   /** Campos que só os esquemas mais novos da Sefin aceitam (a produção restrita já exige; a produção pode ainda recusar). */
   esquema?: EsquemaDps;
 }
@@ -91,7 +93,12 @@ export function montarDpsXml(p: ParametrosDps): string {
     : "";
 
   const im = apenasDigitos(e.inscricaoMunicipal);
-  return `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infDPS Id="${id}"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${p.dhEmi}</dhEmi><verAplic>${VER_APLIC}</verAplic><serie>${serie}</serie><nDPS>${p.nDPS}</nDPS><dCompet>${p.dCompet}</dCompet><tpEmit>1</tpEmit>${p.esquema?.finNFSe === false ? "" : "<finNFSe>0</finNFSe>"}<cLocEmi>${cLocEmi}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ>${p.incluirIM && im && im.length <= 15 ? `<IM>${im}</IM>` : ""}${regTrib}</prest>${toma}${p.esquema?.indDest === false ? "" : "<indDest>0</indDest>"}<serv><locPrest><cLocPrestacao>${apenasDigitos(p.cLocPrestacao || cLocEmi)}</cLocPrestacao></locPrest><cServ><cTribNac>${cTribNac}</cTribNac>${cTribMun ? `<cTribMun>${cTribMun}</cTribMun>` : ""}<xDescServ>${esc(descricao)}</xDescServ></cServ></serv><valores><vServPrest><vServ>${dec2(valor)}</vServ></vServPrest>${trib}</valores></infDPS></DPS>`;
+  const ev = p.atvEvento;
+  const evEnd = ev?.endereco;
+  const eventoXml = ev
+    ? `<atvEvento><xNome>${esc(textoLivre(ev.nome, 255))}</xNome><dtIni>${ev.dtIni}</dtIni><dtFim>${ev.dtFim}</dtFim>${ev.idAtvEvt ? `<idAtvEvt>${esc(ev.idAtvEvt)}</idAtvEvt>` : evEnd ? `<end><CEP>${evEnd.cep}</CEP><xLgr>${esc(evEnd.logradouro)}</xLgr><nro>${esc(evEnd.numero || "S/N")}</nro>${evEnd.complemento ? `<xCpl>${esc(evEnd.complemento)}</xCpl>` : ""}<xBairro>${esc(evEnd.bairro)}</xBairro></end>` : ""}</atvEvento>`
+    : "";
+  return `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infDPS Id="${id}"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${p.dhEmi}</dhEmi><verAplic>${VER_APLIC}</verAplic><serie>${serie}</serie><nDPS>${p.nDPS}</nDPS><dCompet>${p.dCompet}</dCompet><tpEmit>1</tpEmit>${p.esquema?.finNFSe === false ? "" : "<finNFSe>0</finNFSe>"}<cLocEmi>${cLocEmi}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ>${p.incluirIM && im && im.length <= 15 ? `<IM>${im}</IM>` : ""}${regTrib}</prest>${toma}${p.esquema?.indDest === false ? "" : "<indDest>0</indDest>"}<serv><locPrest><cLocPrestacao>${apenasDigitos(p.cLocPrestacao || cLocEmi)}</cLocPrestacao></locPrest><cServ><cTribNac>${cTribNac}</cTribNac>${cTribMun ? `<cTribMun>${cTribMun}</cTribMun>` : ""}<xDescServ>${esc(descricao)}</xDescServ></cServ>${eventoXml}</serv><valores><vServPrest><vServ>${dec2(valor)}</vServ></vServPrest>${trib}</valores></infDPS></DPS>`;
 }
 
 /**

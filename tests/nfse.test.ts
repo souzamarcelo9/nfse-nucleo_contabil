@@ -97,7 +97,7 @@ test("catálogo nacional: 337 códigos, 6 dígitos, busca por código e texto", 
   assert.equal(buscarServicos("psicologia")[0].c, "041601");
   assert.ok(buscarServicos("medicina").some((s) => s.c === "040101"));
   assert.equal(restricaoServico(servicoPorCodigo("171901")!), null);
-  assert.ok(SERVICOS.filter((s) => restricaoServico(s)).length >= 32);
+  assert.equal(SERVICOS.filter((s) => restricaoServico(s)).length, 14); // 13 de obra + 99.01.01 (eventos agora são suportados)
 });
 
 test("CPF/CNPJ e horário de São Paulo", () => {

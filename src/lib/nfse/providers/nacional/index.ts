@@ -13,6 +13,7 @@
  */
 import { agoraSaoPaulo } from "../../util";
 import { LAYOUTS, LAYOUT_PADRAO } from "../../layouts";
+import { municipioDoEvento } from "../../evento";
 import { municipioPorIbge } from "../../municipios";
 import { montarIdDps } from "../../layouts/dps-1.01";
 import type { ProvedorNfse, ResultadoEmissao } from "../types";
@@ -50,6 +51,8 @@ export const provedorNacional: ProvedorNfse = {
       ambiente, dhEmi, dCompet: entrada.dCompet || data, empresa, nDPS: numero.nDPS, serie: numero.serie,
       incluirIM, cTribNac: entrada.cTribNac, cTribMun, discriminacao: entrada.discriminacao,
       valor: entrada.valor, issRetido: entrada.issRetido, tomador: entrada.tomador,
+      // Evento: o local da prestação é o município do endereço do evento (E0398 exige que o CEP pertença a ele).
+      atvEvento: entrada.atvEvento, cLocPrestacao: municipioDoEvento(entrada.atvEvento) || undefined,
     });
 
     let incluirIM = empresa.nfseEnviaIM === true;

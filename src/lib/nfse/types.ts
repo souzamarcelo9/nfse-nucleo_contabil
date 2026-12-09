@@ -85,6 +85,9 @@ export interface EnderecoTomador {
   codigoMunicipio: string; // IBGE, 7 dígitos
 }
 
+/** Grupo Atividade/Evento da DPS (obrigatório nos serviços do item 12 da LC 116). Identifica o local por código da prefeitura OU endereço. */
+export interface AtvEvento { nome: string; dtIni: string; dtFim: string; idAtvEvt?: string; endereco?: EnderecoTomador }
+
 export interface TomadorNota {
   cpfCnpj: string;
   nome: string;
@@ -111,6 +114,7 @@ export interface EntradaEmissao {
   valor: number;
   issRetido: boolean;
   dCompet?: string; // AAAA-MM-DD (padrão: hoje)
+  atvEvento?: AtvEvento; // serviços do item 12 (eventos)
   /** Só para empresas da Nota Paulistana (no lugar de cTribNac/cTribMun). */
   paulistana?: {
     codigoServico: string; aliquota: number; tipoRetencao: string; nbs: string; cClassTrib: string; cIndOp: string;
