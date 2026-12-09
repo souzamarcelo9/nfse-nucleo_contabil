@@ -20,6 +20,7 @@ export interface ConfigPaulistana {
   cClassTrib: string; // 6 dígitos (IBS/CBS)
   cIndOp: string; // 6 dígitos (IBS/CBS)
   retencaoPJ: string; // tipo de retenção PIS/COFINS/CSLL padrão quando o tomador é pessoa jurídica (0, 3–9)
+  irrfPJ?: number; // % de IRRF retido por padrão quando o tomador é pessoa jurídica (ex.: 1,5); 0/ausente = não retém
 }
 
 export interface Endereco {
@@ -120,5 +121,6 @@ export interface EntradaEmissao {
   /** Só para empresas da Nota Paulistana (no lugar de cTribNac/cTribMun). */
   paulistana?: {
     codigoServico: string; aliquota: number; tipoRetencao: string; nbs: string; cClassTrib: string; cIndOp: string;
+    irrfPerc?: number; // % de IRRF retido (só tomador PJ)
   };
 }

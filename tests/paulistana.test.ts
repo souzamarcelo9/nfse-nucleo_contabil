@@ -2,7 +2,7 @@ import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import axios from "axios";
 import { certificadoDeTeste, EMPRESA } from "./helpers";
-import { calcularRetencoes, TIPOS_RETENCAO } from "../src/lib/nfse/providers/paulistana/retencao";
+import { calcularRetencoes, calcularIrrf, valoresRetencaoXml, TIPOS_RETENCAO } from "../src/lib/nfse/providers/paulistana/retencao";
 import { lerRetorno, linkNfse, montarXmlRps, normalizarResposta, type DadosRps } from "../src/lib/nfse/providers/paulistana/xml";
 import { cancelarNfe, emitirRps } from "../src/lib/nfse/providers/paulistana";
 import { validarEntrada } from "../src/lib/nfse/providers/paulistana/entrada";
@@ -34,7 +34,7 @@ test("RPS: tomador PF/PJ/não identificado e valores retidos", () => {
   assert.match(montarXmlRps(rps, "SIG"), /<CPF>21407072811<\/CPF>.*<RazaoSocialTomador>Mario Acca/);
   const pj = montarXmlRps({ ...rps, tomador: { cpfCnpj: "36542025000164", nome: "Brq" }, retencoes: calcularRetencoes(200, "3"), tipoRetencao: "3", indFinal: 0 }, "SIG");
   assert.match(pj, /<CNPJ>36542025000164<\/CNPJ>/);
-  assert.match(pj, /<ValorPIS>1\.30<\/ValorPIS><ValorCOFINS>6\.00<\/ValorCOFINS><ValorINSS>0\.00<\/ValorINSS><ValorIR>0\.00<\/ValorIR><ValorCSLL>2\.00<\/ValorCSLL>/);
+  assert.match(pj, /<ValorPIS>0\.00<\/ValorPIS><ValorCOFINS>0\.00<\/ValorCOFINS><ValorINSS>0\.00<\/ValorINSS><ValorIR>0\.00<\/ValorIR><ValorCSLL>9\.30<\/ValorCSLL>/);
   assert.match(pj, /<indFinal>0<\/indFinal>/);
   // RetencaoPisCofins fica depois da Discriminacao e antes do ValorFinalCobrado (ordem do XSD v02-5)
   assert.match(pj, /<\/Discriminacao><RetencaoPisCofins>3<\/RetencaoPisCofins><ValorFinalCobrado>/);
@@ -105,4 +105,16 @@ test("entrada: regras da Nota Paulistana", () => {
   assert.throws(() => validarEntrada(entrada({}, { aliquota: 9 }), PAU), /alíquota/);
   assert.throws(() => validarEntrada(entrada({}, { codigoServico: "123" }), PAU), /5 dígitos/);
   assert.throws(() => validarEntrada(entrada({}, { cClassTrib: "" }), PAU), /6 dígitos/);
+});
+
+test("retenção federal: consolidada em ValorCSLL e IRRF em ValorIR (nota de referência da Prefeitura)", () => {
+  // Nota de referência: bruto 11.340,00 → IRRF 1,5% = 170,10; PIS+COFINS+CSLL retidos (4,65%) = 527,31
+  const bruto = 11340;
+  const ret = calcularRetencoes(bruto, "3");
+  assert.equal(Math.round((ret.pis + ret.cofins + ret.csll) * 100) / 100, 527.31);
+  assert.equal(calcularIrrf(bruto, 1.5), 170.1);
+  assert.deepEqual(valoresRetencaoXml(ret), { pis: 0, cofins: 0, csll: 527.31 });
+  const xml = montarXmlRps({ ...rps, tomador: { cpfCnpj: "36542025000164", nome: "Brq" }, retencoes: ret, irrf: 170.1, tipoRetencao: "3", valor: bruto, indFinal: 0 }, "SIG");
+  assert.match(xml, /<ValorPIS>0\.00<\/ValorPIS><ValorCOFINS>0\.00<\/ValorCOFINS><ValorINSS>0\.00<\/ValorINSS><ValorIR>170\.10<\/ValorIR><ValorCSLL>527\.31<\/ValorCSLL>/);
+  assert.match(xml, /<RetencaoPisCofins>3<\/RetencaoPisCofins>/);
 });

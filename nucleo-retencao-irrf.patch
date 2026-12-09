@@ -1,0 +1,319 @@
+From e40cfff7b32a6bce42da0cb4caa6a4fe5cce8b5b Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Wed, 9 Dec 2026 18:00:52 -0300
+Subject: [PATCH] =?UTF-8?q?Paulistana:=20reten=C3=A7=C3=A3o=20PIS/COFINS/C?=
+ =?UTF-8?q?SLL=20consolidada=20em=20ValorCSLL=20e=20suporte=20a=20IRRF=20(?=
+ =?UTF-8?q?ValorIR)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BqZyPJR3EbiGCisiVCZtFq
+---
+ src/app/(app)/emitir/page.tsx                 | 18 +++++++++++++++---
+ src/app/(app)/notas/[id]/page.tsx             |  2 +-
+ src/components/EmpresaForm.tsx                |  1 +
+ src/lib/nfse/providers/paulistana/entrada.ts  |  6 +++++-
+ src/lib/nfse/providers/paulistana/retencao.ts | 12 ++++++++++++
+ src/lib/nfse/providers/paulistana/xml.ts      | 14 ++++++++------
+ src/lib/nfse/types.ts                         |  2 ++
+ src/server/emissao-paulistana.ts              |  7 ++++---
+ src/server/empresas.ts                        |  4 +++-
+ tests/paulistana.test.ts                      | 16 ++++++++++++++--
+ 10 files changed, 65 insertions(+), 17 deletions(-)
+
+diff --git a/src/app/(app)/emitir/page.tsx b/src/app/(app)/emitir/page.tsx
+index 0400669..5e3d5b6 100644
+--- a/src/app/(app)/emitir/page.tsx
++++ b/src/app/(app)/emitir/page.tsx
+@@ -14,7 +14,7 @@ import { formatarMoeda, validarCpfCnpj } from "@/lib/nfse/util";
+ import { formatarCodigoServico, servicoPorCodigo, type ServicoNacional } from "@/lib/nfse/servicos";
+ import { AMBIENTES } from "@/lib/nfse/types";
+ import { DICAS_ERROS } from "@/lib/nfse/providers/nacional/erros";
+-import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
++import { TIPOS_RETENCAO, calcularIrrf, calcularRetencoes } from "@/lib/nfse/providers/paulistana/retencao";
+ import { EnderecoCampos } from "@/components/EnderecoCampos";
+ import { BotaoLupa, CartaoCnpj, useConsultaCnpj, type DadosReceita } from "@/components/ConsultaCnpj";
+ import { EventoCampos } from "@/components/EventoCampos";
+@@ -46,6 +46,7 @@ export default function Emitir() {
+   const [confirmar, setConfirmar] = useState(false);
+   // Nota Paulistana: códigos do serviço e da Reforma Tributária (padrões vêm da empresa) + tipo de retenção.
+   const [pau, setPau] = useState<{ codigoServico: string; aliquota: string; nbs: string; cClassTrib: string; cIndOp: string } | null>(null);
++  const [irrfPerc, setIrrfPerc] = useState<string | null>(null);
+   const [tipoRet, setTipoRet] = useState<string | null>(null);
+ 
+   // Valores iniciais a partir da empresa (serviço padrão) — uma única vez.
+@@ -77,6 +78,10 @@ export default function Emitir() {
+   const valorNum = Number(valor.replace(/\./g, "").replace(",", ".")) || 0;
+   // Retenção de PIS/COFINS/CSLL: só existe para tomador pessoa jurídica; o padrão da empresa vale para PJ.
+   const tipoRetEf = doc.length !== 14 ? "0" : tipoRet ?? empresa.paulistana?.retencaoPJ ?? "0";
++  const irrfEf = doc.length !== 14 ? 0 : Number(String(irrfPerc ?? empresa.paulistana?.irrfPJ ?? 0).replace(",", ".")) || 0;
++  const retVal = valorNum > 0 && TIPOS_RETENCAO[tipoRetEf] ? calcularRetencoes(valorNum, tipoRetEf) : { pis: 0, cofins: 0, csll: 0 };
++  const retTotal = Math.round((retVal.pis + retVal.cofins + retVal.csll) * 100) / 100;
++  const irrfValor = valorNum > 0 ? calcularIrrf(valorNum, irrfEf) : 0;
+   const aliqPau = Number(String(pau?.aliquota ?? "").replace(",", "."));
+   const pauOk = !!pau && /^\d{5}$/.test(pau.codigoServico) && aliqPau > 0 && aliqPau <= 5 && /^\d{9}$/.test(pau.nbs) && /^\d{6}$/.test(pau.cClassTrib) && /^\d{6}$/.test(pau.cIndOp);
+   const valida = [
+@@ -120,7 +125,7 @@ export default function Emitir() {
+   async function emitir() {
+     setConfirmar(false); setBusy(true); setErro(""); setResultado(null);
+     try {
+-      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
++      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, irrfPerc: irrfEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
+       setResultado(r);
+       if (r.status === "autorizada" && salvarCliente && doc && !clientes.dados.some((c) => (c.cpfCnpj || "") === doc)) {
+         await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, inscricaoMunicipal: t.im.replace(/\D/g, ""), endereco: normalizarEndereco(t.end) ?? null, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
+@@ -225,6 +230,13 @@ export default function Emitir() {
+           {ePau && (
+             <Campo rotulo="Retenção de PIS/COFINS/CSLL" dica={doc.length === 14 ? "Tomador pessoa jurídica: escolha o tipo de retenção (padrão da empresa já selecionado)." : "Sem retenção: o tomador não é pessoa jurídica (CNPJ)."}>
+               <select className="input" disabled={doc.length !== 14} value={tipoRetEf} onChange={(e) => setTipoRet(e.target.value)}>{Object.entries(TIPOS_RETENCAO).map(([k, t]) => <option key={k} value={k}>{t.rotulo}</option>)}</select>
++              {retTotal > 0 && <p className="text-xs text-ink-500 mt-1">Calculado sobre o valor bruto (PIS 0,65% · COFINS 3% · CSLL 1%): R$ {String(retTotal.toFixed(2)).replace(".", ",")}. Na nota da Prefeitura o total sai num campo só ("Contribuições Sociais Retidas").</p>}
++            </Campo>
++          )}
++          {ePau && (
++            <Campo rotulo="IRRF retido (%)" dica={doc.length === 14 ? `Tomador pessoa jurídica. Ex.: 1,5 (= R$ ${String(calcularIrrf(valorNum || 0, 1.5).toFixed(2)).replace(".", ",")} neste valor). Deixe 0 se não houver retenção.` : "Sem retenção: o tomador não é pessoa jurídica (CNPJ)."}>
++              <div className="flex items-center gap-2"><input className="input sm:max-w-[8rem]" inputMode="decimal" disabled={doc.length !== 14} value={irrfPerc ?? String(empresa.paulistana?.irrfPJ ?? "")} onChange={(e) => setIrrfPerc(e.target.value.replace(/[^\d.,]/g, ""))} placeholder="0" />
++                {irrfValor > 0 && <span className="text-sm text-ink-700">= R$ {String(irrfValor.toFixed(2)).replace(".", ",")}</span>}</div>
+             </Campo>
+           )}
+         </>)}
+@@ -239,7 +251,7 @@ export default function Emitir() {
+             <div className="sm:col-span-2"><dt className="label">Discriminação</dt><dd className="whitespace-pre-wrap">{disc}</dd></div>
+             <div><dt className="label">Valor</dt><dd className="text-lg font-bold text-brand-900">{formatarMoeda(valorNum)}</dd></div>
+             <div><dt className="label">Competência · ISS retido</dt><dd>{ePau ? "data da emissão" : dCompet.split("-").reverse().join("/")} · {issRetido ? "Sim" : "Não"}</dd></div>
+-            {ePau && <div className="sm:col-span-2"><dt className="label">Retenção PIS/COFINS/CSLL</dt><dd>{TIPOS_RETENCAO[tipoRetEf]?.rotulo}</dd></div>}
++            {ePau && <div className="sm:col-span-2"><dt className="label">Retenções federais</dt><dd>{TIPOS_RETENCAO[tipoRetEf]?.rotulo}{retTotal > 0 && <span className="text-ink-500"> · R$ {String(retTotal.toFixed(2)).replace(".", ",")}</span>}<br />{irrfValor > 0 ? <>IRRF {String(irrfEf).replace(".", ",")}% · R$ {String(irrfValor.toFixed(2)).replace(".", ",")}</> : <span className="text-ink-500">IRRF não retido</span>}</dd></div>}
+           </dl>
+           {AMBIENTES[empresa.ambiente].fiscal && <Alerta tom="aviso">Ambiente de PRODUÇÃO: esta nota terá validade fiscal.</Alerta>}
+         </>)}
+diff --git a/src/app/(app)/notas/[id]/page.tsx b/src/app/(app)/notas/[id]/page.tsx
+index c001845..bb09904 100644
+--- a/src/app/(app)/notas/[id]/page.tsx
++++ b/src/app/(app)/notas/[id]/page.tsx
+@@ -40,7 +40,7 @@ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }
+       <div className="card p-5 grid sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
+         <div><p className="label">Tomador</p>{n.tomador?.nome || "Não identificado"} <span className="text-ink-500">{n.tomador?.cpfCnpj && mascaraCpfCnpj(n.tomador.cpfCnpj)}</span></div>
+         <div><p className="label">Valor</p><b className="text-brand-900 text-lg">{formatarMoeda(n.valor || 0)}</b>{n.issRetido && <span className="text-xs text-ink-500"> · ISS retido</span>}</div>
+-        <div className="sm:col-span-2"><p className="label">Serviço</p>{n.emissor === "paulistana" ? <>Código {n.servico?.codigoServico} da Prefeitura <span className="text-ink-500">· ISS {n.aliquotaIss}%{n.tipoRetencaoPisCofins && n.tipoRetencaoPisCofins !== "0" ? ` · retenção PIS/COFINS/CSLL tipo ${n.tipoRetencaoPisCofins}` : ""}</span></> : <>{n.servico?.cTribNac} — {n.servico?.descricao} <span className="text-ink-500">(compl. {n.servico?.cTribMun || "—"})</span></>}</div>
++        <div className="sm:col-span-2"><p className="label">Serviço</p>{n.emissor === "paulistana" ? <>Código {n.servico?.codigoServico} da Prefeitura <span className="text-ink-500">· ISS {n.aliquotaIss}%{n.tipoRetencaoPisCofins && n.tipoRetencaoPisCofins !== "0" ? ` · retenção PIS/COFINS/CSLL tipo ${n.tipoRetencaoPisCofins}${n.retencoes ? ` (R$ ${(n.retencoes.pis + n.retencoes.cofins + n.retencoes.csll).toFixed(2).replace(".", ",")})` : ""}` : ""}{n.retencoes?.irrf > 0 ? ` · IRRF R$ ${n.retencoes.irrf.toFixed(2).replace(".", ",")}` : ""}</span></> : <>{n.servico?.cTribNac} — {n.servico?.descricao} <span className="text-ink-500">(compl. {n.servico?.cTribMun || "—"})</span></>}</div>
+         <div className="sm:col-span-2"><p className="label">Discriminação</p><p className="whitespace-pre-wrap">{n.discriminacao}</p></div>
+         {n.chaveAcesso && <div className="sm:col-span-2"><p className="label">Chave de acesso</p><p className="font-mono text-xs break-all">{n.chaveAcesso}</p></div>}
+         <div><p className="label">Ambiente</p>{n.ambiente === "producao" ? "Produção" : "Produção restrita (teste)"}</div>
+diff --git a/src/components/EmpresaForm.tsx b/src/components/EmpresaForm.tsx
+index 1f456f1..7ad7e62 100644
+--- a/src/components/EmpresaForm.tsx
++++ b/src/components/EmpresaForm.tsx
+@@ -93,6 +93,7 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
+               <Campo rotulo="Código do serviço (Prefeitura)" dica="5 dígitos. Ex.: 04030 = Medicina e biomedicina; 02880 = Contabilidade e auditoria."><input className="input" inputMode="numeric" maxLength={5} value={cfgPau.codigoServico} onChange={(e) => setPau("codigoServico", e.target.value.replace(/\D/g, ""))} /></Campo>
+               <Campo rotulo="Alíquota do ISS (%)" dica="Entre 2% e 5% conforme o serviço."><input className="input" inputMode="decimal" value={String(cfgPau.aliquota ?? "")} onChange={(e) => setPau("aliquota", e.target.value.replace(",", "."))} /></Campo>
+               <Campo rotulo="Retenção PIS/COFINS/CSLL padrão (tomador PJ)" dica="Vale quando o tomador é pessoa jurídica. Para pessoa física é sempre 0."><select className="input" value={cfgPau.retencaoPJ} onChange={(e) => setPau("retencaoPJ", e.target.value)}>{Object.entries(TIPOS_RETENCAO).map(([k, t]) => <option key={k} value={k}>{t.rotulo}</option>)}</select></Campo>
++              <Campo rotulo="IRRF retido padrão (%) — tomador PJ" dica="Ex.: 1,5. Deixe em branco/0 se o tomador não retém IRRF. Confirme com o contador."><input className="input" inputMode="decimal" value={String(cfgPau.irrfPJ ?? "")} onChange={(e) => setPau("irrfPJ", e.target.value.replace(",", "."))} /></Campo>
+               <Campo rotulo="NBS (9 dígitos)" dica="Ex.: 123012100 (clínica médica). Reforma Tributária."><input className="input" inputMode="numeric" maxLength={9} value={cfgPau.nbs} onChange={(e) => setPau("nbs", e.target.value.replace(/\D/g, ""))} /></Campo>
+               <Campo rotulo="cClassTrib (6 dígitos)" dica="Classificação tributária IBS/CBS. Ex.: 200029 = saúde humana."><input className="input" inputMode="numeric" maxLength={6} value={cfgPau.cClassTrib} onChange={(e) => setPau("cClassTrib", e.target.value.replace(/\D/g, ""))} /></Campo>
+               <Campo rotulo="cIndOp (6 dígitos)" dica="Indicador de operação. Ex.: 030101 = serviço presencial a pessoa física."><input className="input" inputMode="numeric" maxLength={6} value={cfgPau.cIndOp} onChange={(e) => setPau("cIndOp", e.target.value.replace(/\D/g, ""))} /></Campo>
+diff --git a/src/lib/nfse/providers/paulistana/entrada.ts b/src/lib/nfse/providers/paulistana/entrada.ts
+index 5bfeba9..36be88d 100644
+--- a/src/lib/nfse/providers/paulistana/entrada.ts
++++ b/src/lib/nfse/providers/paulistana/entrada.ts
+@@ -28,8 +28,12 @@ export function validarEntrada(e: EntradaEmissao, empresa: Empresa) {
+   const tipoRetencao = String(x.tipoRetencao ?? "0");
+   if (!TIPOS_RETENCAO[tipoRetencao]) throw new Error("Tipo de retenção PIS/COFINS/CSLL inválido.");
+   if (tipoRetencao !== "0" && doc.length !== 14) throw new Error("Retenção de PIS/COFINS/CSLL só se aplica a tomador pessoa jurídica (CNPJ).");
++  const irrfBruto = x.irrfPerc == null || (x.irrfPerc as unknown) === "" ? 0 : Number(String(x.irrfPerc).replace(",", "."));
++  if (!Number.isFinite(irrfBruto) || irrfBruto < 0 || irrfBruto > 15) throw new Error("O percentual de IRRF deve estar entre 0 e 15%.");
++  const irrfPerc = Math.round(irrfBruto * 100) / 100;
++  if (irrfPerc > 0 && doc.length !== 14) throw new Error("Retenção de IRRF só se aplica a tomador pessoa jurídica (CNPJ).");
+   return {
+-    chaveIdempotencia: e.chaveIdempotencia, doc, nome: textoLivre(e.tomador?.nome, 150), email, inscricaoMunicipal, endereco, disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true,
++    chaveIdempotencia: e.chaveIdempotencia, doc, irrfPerc, nome: textoLivre(e.tomador?.nome, 150), email, inscricaoMunicipal, endereco, disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true,
+     codigoServico: reg(x.codigoServico, 5, "O código do serviço da Prefeitura"), aliquota, tipoRetencao,
+     nbs: reg(x.nbs, 9, "O NBS"), cClassTrib: reg(x.cClassTrib, 6, "O cClassTrib"), cIndOp: reg(x.cIndOp, 6, "O cIndOp"),
+   };
+diff --git a/src/lib/nfse/providers/paulistana/retencao.ts b/src/lib/nfse/providers/paulistana/retencao.ts
+index ee6c272..1099251 100644
+--- a/src/lib/nfse/providers/paulistana/retencao.ts
++++ b/src/lib/nfse/providers/paulistana/retencao.ts
+@@ -14,6 +14,18 @@ export const TIPOS_RETENCAO: Record<string, { rotulo: string; pis: boolean; cofi
+ /** Alíquotas das retenções na fonte entre pessoas jurídicas (Lei 10.833/03, art. 30). Confirmar com o contador. */
+ export const ALIQ_RETENCAO = { pis: 0.65, cofins: 3, csll: 1 };
+ 
++/** Valores que vão no XML. A Prefeitura imprime ValorPIS/ValorCOFINS preenchidos como "valores totais da operação"
++ * (informativos) e mostra a retenção das três contribuições somada em "Contribuições Sociais Retidas" (ValorCSLL) — é
++ * assim que o emissor da própria Prefeitura envia (nota de referência: PIS 0,00, COFINS 0,00, CSLL = soma). */
++export function valoresRetencaoXml(r: { pis: number; cofins: number; csll: number }): { pis: number; cofins: number; csll: number } {
++  return { pis: 0, cofins: 0, csll: Math.round((r.pis + r.cofins + r.csll) * 100) / 100 };
++}
++
++/** IRRF retido: valor × % arredondado a centavos (ex.: 1,5% de 11.340,00 = 170,10). */
++export function calcularIrrf(valor: number, perc: number): number {
++  return Math.round(valor * perc) / 100;
++}
++
+ export function calcularRetencoes(valor: number, tipo: string): { pis: number; cofins: number; csll: number } {
+   const t = TIPOS_RETENCAO[tipo];
+   if (!t) throw new Error("Tipo de retenção PIS/COFINS/CSLL inválido.");
+diff --git a/src/lib/nfse/providers/paulistana/xml.ts b/src/lib/nfse/providers/paulistana/xml.ts
+index 093977b..768e29f 100644
+--- a/src/lib/nfse/providers/paulistana/xml.ts
++++ b/src/lib/nfse/providers/paulistana/xml.ts
+@@ -9,8 +9,8 @@
+  *  - Assinatura do RPS v2: cadeia de posições fixas (IM com 12 dígitos) assinada com RSA-SHA1.
+  *  - O pedido inteiro leva XMLDSig enveloped (RSA-SHA1, C14N, URI=""), sem atributo Id na raiz.
+  *  - Versao fica só no Cabecalho; Cabecalho e RPS resetam o namespace (xmlns="").
+- *  - ValorPIS/COFINS/INSS/IR/CSLL são obrigatórios no layout 2 (zerados quando não há retenção) e valem como
+- *    valor da RETENÇÃO. RetencaoPisCofins (opcional no XSD v02-5, logo antes de ValorFinalCobrado) diz quais foram retidos.
++ *  - ValorPIS/COFINS/INSS/IR/CSLL são obrigatórios no layout 2 (zerados quando não há retenção). ValorIR = IRRF retido;
++ *    a retenção de PIS+COFINS+CSLL vai SOMADA em ValorCSLL (PIS/COFINS preenchidos viram "total da operação" no PDF). RetencaoPisCofins (opcional no XSD v02-5, logo antes de ValorFinalCobrado) diz quais foram retidos.
+  *  - O XML gerado aqui foi validado contra TiposNFe_v02.xsd / PedidoEnvioLoteRPS_v02.xsd (schemas-reformatributaria-v02-5).
+  *  - Cancelamento: assinatura de 20 posições (IM 8 + número da NFS-e 12) + XMLDSig do pedido.
+  */
+@@ -27,8 +27,8 @@ export const LAYOUT = 2;
+ export const esc = (s: unknown) =>
+   String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+ 
+-import { calcularRetencoes, ALIQ_RETENCAO, TIPOS_RETENCAO } from "./retencao";
+-export { calcularRetencoes, ALIQ_RETENCAO, TIPOS_RETENCAO };
++import { calcularRetencoes, calcularIrrf, valoresRetencaoXml, ALIQ_RETENCAO, TIPOS_RETENCAO } from "./retencao";
++export { calcularRetencoes, calcularIrrf, ALIQ_RETENCAO, TIPOS_RETENCAO };
+ 
+ export interface DadosRps {
+   inscricaoMunicipal: string;
+@@ -41,7 +41,8 @@ export interface DadosRps {
+   aliquota: number; // fração (0.02 = 2%)
+   tomador: { cpfCnpj: string; nome: string; email?: string; inscricaoMunicipal?: string; endereco?: EnderecoTomador };
+   discriminacao: string;
+-  retencoes: { pis: number; cofins: number; csll: number };
++  retencoes: { pis: number; cofins: number; csll: number }; // PIS/COFINS/CSLL retidos (componentes; no XML vão somados em ValorCSLL)
++  irrf?: number; // IRRF retido (R$)
+   tipoRetencao: string; // RetencaoPisCofins: 0, 3–9 (as mesmas opções da tela da Prefeitura)
+   nbs: string;
+   cLocPrestacao: string;
+@@ -94,7 +95,8 @@ export function montarXmlRps(r: DadosRps, assinatura: string): string {
+   const tagDoc = !doc ? `<NaoNIF>0</NaoNIF>` : doc.length === 11 ? `<CPF>${doc}</CPF>` : `<CNPJ>${doc}</CNPJ>`;
+   const v = (n: number) => n.toFixed(2);
+   const tt = trechosTomador(r.tomador);
+-  return `<RPS xmlns=""><Assinatura>${assinatura}</Assinatura><ChaveRPS><InscricaoPrestador>${apenasDigitos(r.inscricaoMunicipal)}</InscricaoPrestador><SerieRPS>${esc(r.serie)}</SerieRPS><NumeroRPS>${r.numero}</NumeroRPS></ChaveRPS><TipoRPS>RPS</TipoRPS><DataEmissao>${r.dataEmissao}</DataEmissao><StatusRPS>N</StatusRPS><TributacaoRPS>T</TributacaoRPS><ValorDeducoes>0.00</ValorDeducoes><ValorPIS>${v(r.retencoes.pis)}</ValorPIS><ValorCOFINS>${v(r.retencoes.cofins)}</ValorCOFINS><ValorINSS>0.00</ValorINSS><ValorIR>0.00</ValorIR><ValorCSLL>${v(r.retencoes.csll)}</ValorCSLL><CodigoServico>${r.codigoServico}</CodigoServico><AliquotaServicos>${r.aliquota}</AliquotaServicos><ISSRetido>${r.issRetido ? "true" : "false"}</ISSRetido><CPFCNPJTomador>${tagDoc}</CPFCNPJTomador>${tt.im}${r.tomador.nome && doc ? `<RazaoSocialTomador>${esc(r.tomador.nome)}</RazaoSocialTomador>` : ""}${tt.end}${tt.email}<Discriminacao>${esc(r.discriminacao)}</Discriminacao><RetencaoPisCofins>${r.tipoRetencao}</RetencaoPisCofins><ValorFinalCobrado>${v(r.valor)}</ValorFinalCobrado><ValorIPI>0.00</ValorIPI><ExigibilidadeSuspensa>0</ExigibilidadeSuspensa><NBS>${r.nbs}</NBS><cLocPrestacao>${r.cLocPrestacao}</cLocPrestacao><IBSCBS><finNFSe>0</finNFSe><indFinal>${r.indFinal}</indFinal><cIndOp>${r.cIndOp}</cIndOp><indDest>0</indDest><valores><trib><gIBSCBS><cClassTrib>${r.cClassTrib}</cClassTrib></gIBSCBS></trib></valores></IBSCBS></RPS>`;
++  const rx = valoresRetencaoXml(r.retencoes);
++  return `<RPS xmlns=""><Assinatura>${assinatura}</Assinatura><ChaveRPS><InscricaoPrestador>${apenasDigitos(r.inscricaoMunicipal)}</InscricaoPrestador><SerieRPS>${esc(r.serie)}</SerieRPS><NumeroRPS>${r.numero}</NumeroRPS></ChaveRPS><TipoRPS>RPS</TipoRPS><DataEmissao>${r.dataEmissao}</DataEmissao><StatusRPS>N</StatusRPS><TributacaoRPS>T</TributacaoRPS><ValorDeducoes>0.00</ValorDeducoes><ValorPIS>${v(rx.pis)}</ValorPIS><ValorCOFINS>${v(rx.cofins)}</ValorCOFINS><ValorINSS>0.00</ValorINSS><ValorIR>${v(r.irrf ?? 0)}</ValorIR><ValorCSLL>${v(rx.csll)}</ValorCSLL><CodigoServico>${r.codigoServico}</CodigoServico><AliquotaServicos>${r.aliquota}</AliquotaServicos><ISSRetido>${r.issRetido ? "true" : "false"}</ISSRetido><CPFCNPJTomador>${tagDoc}</CPFCNPJTomador>${tt.im}${r.tomador.nome && doc ? `<RazaoSocialTomador>${esc(r.tomador.nome)}</RazaoSocialTomador>` : ""}${tt.end}${tt.email}<Discriminacao>${esc(r.discriminacao)}</Discriminacao><RetencaoPisCofins>${r.tipoRetencao}</RetencaoPisCofins><ValorFinalCobrado>${v(r.valor)}</ValorFinalCobrado><ValorIPI>0.00</ValorIPI><ExigibilidadeSuspensa>0</ExigibilidadeSuspensa><NBS>${r.nbs}</NBS><cLocPrestacao>${r.cLocPrestacao}</cLocPrestacao><IBSCBS><finNFSe>0</finNFSe><indFinal>${r.indFinal}</indFinal><cIndOp>${r.cIndOp}</cIndOp><indDest>0</indDest><valores><trib><gIBSCBS><cClassTrib>${r.cClassTrib}</cClassTrib></gIBSCBS></trib></valores></IBSCBS></RPS>`;
+ }
+ 
+ export function montarPedidoEnvio(cnpj: string, dataEmissao: string, xmlRps: string): string {
+diff --git a/src/lib/nfse/types.ts b/src/lib/nfse/types.ts
+index 3ded902..a6cfe23 100644
+--- a/src/lib/nfse/types.ts
++++ b/src/lib/nfse/types.ts
+@@ -20,6 +20,7 @@ export interface ConfigPaulistana {
+   cClassTrib: string; // 6 dígitos (IBS/CBS)
+   cIndOp: string; // 6 dígitos (IBS/CBS)
+   retencaoPJ: string; // tipo de retenção PIS/COFINS/CSLL padrão quando o tomador é pessoa jurídica (0, 3–9)
++  irrfPJ?: number; // % de IRRF retido por padrão quando o tomador é pessoa jurídica (ex.: 1,5); 0/ausente = não retém
+ }
+ 
+ export interface Endereco {
+@@ -120,5 +121,6 @@ export interface EntradaEmissao {
+   /** Só para empresas da Nota Paulistana (no lugar de cTribNac/cTribMun). */
+   paulistana?: {
+     codigoServico: string; aliquota: number; tipoRetencao: string; nbs: string; cClassTrib: string; cIndOp: string;
++    irrfPerc?: number; // % de IRRF retido (só tomador PJ)
+   };
+ }
+diff --git a/src/server/emissao-paulistana.ts b/src/server/emissao-paulistana.ts
+index 988fd7f..2ec91da 100644
+--- a/src/server/emissao-paulistana.ts
++++ b/src/server/emissao-paulistana.ts
+@@ -4,7 +4,7 @@ import { ApiError } from "./http";
+ import { lerCredencial } from "./certificados";
+ import { carregarEmpresa, proximoNumero, type RespostaEmissao } from "./emissao";
+ import { cancelarNfe, emitirRps } from "@/lib/nfse/providers/paulistana";
+-import { SERIE_RPS, calcularRetencoes, type DadosRps } from "@/lib/nfse/providers/paulistana/xml";
++import { SERIE_RPS, calcularRetencoes, calcularIrrf, type DadosRps } from "@/lib/nfse/providers/paulistana/xml";
+ import { agoraSaoPaulo, apenasDigitos } from "@/lib/nfse/util";
+ import { validarEntrada } from "@/lib/nfse/providers/paulistana/entrada";
+ import type { Ambiente, EntradaEmissao, Empresa } from "@/lib/nfse/types";
+@@ -29,7 +29,7 @@ export async function emitirNotaPaulistana(p: { escritorioId: string; empresaId:
+     ...p.entrada,
+     paulistana: {
+       codigoServico: c?.codigoServico || "", aliquota: c?.aliquota ?? 0, nbs: c?.nbs || "", cClassTrib: c?.cClassTrib || "", cIndOp: c?.cIndOp || "",
+-      tipoRetencao: pj ? c?.retencaoPJ ?? "0" : "0", ...(p.entrada.paulistana || {}),
++      tipoRetencao: pj ? c?.retencaoPJ ?? "0" : "0", irrfPerc: pj ? c?.irrfPJ ?? 0 : 0, ...(p.entrada.paulistana || {}),
+     },
+   };
+   const v = validarEntradaPaulistana(entrada, empresa);
+@@ -48,6 +48,7 @@ export async function emitirNotaPaulistana(p: { escritorioId: string; empresaId:
+       processandoDesde: FieldValue.serverTimestamp(),
+       tomador: { cpfCnpj: v.doc, nome: v.nome }, servico: { codigoServico: v.codigoServico, descricao: `Código ${v.codigoServico} da Prefeitura` },
+       discriminacao: v.disc, valor: v.valor, issRetido: v.issRetido, aliquotaIss: v.aliquota, tipoRetencaoPisCofins: v.tipoRetencao,
++      irrfPerc: v.irrfPerc, retencoes: { ...calcularRetencoes(v.valor, v.tipoRetencao), irrf: calcularIrrf(v.valor, v.irrfPerc) },
+       criadoPor: n?.criadoPor || p.uid, ...(n ? {} : { criadoEm: FieldValue.serverTimestamp() }),
+     }, { merge: true });
+     return { rps: n?.rps && n.rps.ambiente === ambiente ? n.rps : null };
+@@ -73,7 +74,7 @@ export async function emitirNotaPaulistana(p: { escritorioId: string; empresaId:
+   const dados: DadosRps = {
+     inscricaoMunicipal: empresa.inscricaoMunicipal || "", serie: SERIE_RPS, numero: rps.numero, dataEmissao: agoraSaoPaulo().data,
+     issRetido: v.issRetido, valor: v.valor, codigoServico: v.codigoServico, aliquota: Number((v.aliquota / 100).toFixed(4)),
+-    tomador: { cpfCnpj: v.doc, nome: v.nome, email: v.email, inscricaoMunicipal: v.inscricaoMunicipal, endereco: v.endereco }, discriminacao: v.disc, retencoes: calcularRetencoes(v.valor, v.tipoRetencao), tipoRetencao: v.tipoRetencao,
++    tomador: { cpfCnpj: v.doc, nome: v.nome, email: v.email, inscricaoMunicipal: v.inscricaoMunicipal, endereco: v.endereco }, discriminacao: v.disc, retencoes: calcularRetencoes(v.valor, v.tipoRetencao), irrf: calcularIrrf(v.valor, v.irrfPerc), tipoRetencao: v.tipoRetencao,
+     nbs: v.nbs, cLocPrestacao: empresa.codigoMunicipio || COD_SP, cClassTrib: v.cClassTrib, cIndOp: v.cIndOp, indFinal: v.doc.length === 14 ? 0 : 1,
+   };
+   const r = await emitirRps({ cnpj: empresa.cnpj, rps: dados, cred, ambiente });
+diff --git a/src/server/empresas.ts b/src/server/empresas.ts
+index 36fe5a6..6c12221 100644
+--- a/src/server/empresas.ts
++++ b/src/server/empresas.ts
+@@ -75,11 +75,13 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
+     };
+     let aliquota = 0;
+     try { aliquota = normalizarAliquotaIss(x.aliquota); } catch (e: any) { throw new ApiError(400, e.message); }
++    const irrfPJ = x.irrfPJ == null || (x.irrfPJ as unknown) === "" ? 0 : Number(String(x.irrfPJ).replace(",", "."));
++    if (!Number.isFinite(irrfPJ) || irrfPJ < 0 || irrfPJ > 15) throw new ApiError(400, "O percentual de IRRF deve estar entre 0 e 15%.");
+     const ret = String(x.retencaoPJ ?? "0");
+     if (!TIPOS_RETENCAO[ret]) throw new ApiError(400, "Tipo de retenção PIS/COFINS/CSLL inválido.");
+     out.paulistana = {
+       codigoServico: dig(x.codigoServico, 5, "O código do serviço da Prefeitura"), aliquota, nbs: dig(x.nbs, 9, "O NBS"),
+-      cClassTrib: dig(x.cClassTrib, 6, "O cClassTrib"), cIndOp: dig(x.cIndOp, 6, "O cIndOp"), retencaoPJ: ret,
++      cClassTrib: dig(x.cClassTrib, 6, "O cClassTrib"), cIndOp: dig(x.cIndOp, 6, "O cIndOp"), retencaoPJ: ret, irrfPJ,
+     };
+   }
+   if (tem("aliquotaIss")) {
+diff --git a/tests/paulistana.test.ts b/tests/paulistana.test.ts
+index 003ef9c..5539039 100644
+--- a/tests/paulistana.test.ts
++++ b/tests/paulistana.test.ts
+@@ -2,7 +2,7 @@ import { test, mock } from "node:test";
+ import assert from "node:assert/strict";
+ import axios from "axios";
+ import { certificadoDeTeste, EMPRESA } from "./helpers";
+-import { calcularRetencoes, TIPOS_RETENCAO } from "../src/lib/nfse/providers/paulistana/retencao";
++import { calcularRetencoes, calcularIrrf, valoresRetencaoXml, TIPOS_RETENCAO } from "../src/lib/nfse/providers/paulistana/retencao";
+ import { lerRetorno, linkNfse, montarXmlRps, normalizarResposta, type DadosRps } from "../src/lib/nfse/providers/paulistana/xml";
+ import { cancelarNfe, emitirRps } from "../src/lib/nfse/providers/paulistana";
+ import { validarEntrada } from "../src/lib/nfse/providers/paulistana/entrada";
+@@ -34,7 +34,7 @@ test("RPS: tomador PF/PJ/não identificado e valores retidos", () => {
+   assert.match(montarXmlRps(rps, "SIG"), /<CPF>21407072811<\/CPF>.*<RazaoSocialTomador>Mario Acca/);
+   const pj = montarXmlRps({ ...rps, tomador: { cpfCnpj: "36542025000164", nome: "Brq" }, retencoes: calcularRetencoes(200, "3"), tipoRetencao: "3", indFinal: 0 }, "SIG");
+   assert.match(pj, /<CNPJ>36542025000164<\/CNPJ>/);
+-  assert.match(pj, /<ValorPIS>1\.30<\/ValorPIS><ValorCOFINS>6\.00<\/ValorCOFINS><ValorINSS>0\.00<\/ValorINSS><ValorIR>0\.00<\/ValorIR><ValorCSLL>2\.00<\/ValorCSLL>/);
++  assert.match(pj, /<ValorPIS>0\.00<\/ValorPIS><ValorCOFINS>0\.00<\/ValorCOFINS><ValorINSS>0\.00<\/ValorINSS><ValorIR>0\.00<\/ValorIR><ValorCSLL>9\.30<\/ValorCSLL>/);
+   assert.match(pj, /<indFinal>0<\/indFinal>/);
+   // RetencaoPisCofins fica depois da Discriminacao e antes do ValorFinalCobrado (ordem do XSD v02-5)
+   assert.match(pj, /<\/Discriminacao><RetencaoPisCofins>3<\/RetencaoPisCofins><ValorFinalCobrado>/);
+@@ -106,3 +106,15 @@ test("entrada: regras da Nota Paulistana", () => {
+   assert.throws(() => validarEntrada(entrada({}, { codigoServico: "123" }), PAU), /5 dígitos/);
+   assert.throws(() => validarEntrada(entrada({}, { cClassTrib: "" }), PAU), /6 dígitos/);
+ });
++
++test("retenção federal: consolidada em ValorCSLL e IRRF em ValorIR (nota de referência da Prefeitura)", () => {
++  // Nota de referência: bruto 11.340,00 → IRRF 1,5% = 170,10; PIS+COFINS+CSLL retidos (4,65%) = 527,31
++  const bruto = 11340;
++  const ret = calcularRetencoes(bruto, "3");
++  assert.equal(Math.round((ret.pis + ret.cofins + ret.csll) * 100) / 100, 527.31);
++  assert.equal(calcularIrrf(bruto, 1.5), 170.1);
++  assert.deepEqual(valoresRetencaoXml(ret), { pis: 0, cofins: 0, csll: 527.31 });
++  const xml = montarXmlRps({ ...rps, tomador: { cpfCnpj: "36542025000164", nome: "Brq" }, retencoes: ret, irrf: 170.1, tipoRetencao: "3", valor: bruto, indFinal: 0 }, "SIG");
++  assert.match(xml, /<ValorPIS>0\.00<\/ValorPIS><ValorCOFINS>0\.00<\/ValorCOFINS><ValorINSS>0\.00<\/ValorINSS><ValorIR>170\.10<\/ValorIR><ValorCSLL>527\.31<\/ValorCSLL>/);
++  assert.match(xml, /<RetencaoPisCofins>3<\/RetencaoPisCofins>/);
++});
+-- 
+2.43.0
+

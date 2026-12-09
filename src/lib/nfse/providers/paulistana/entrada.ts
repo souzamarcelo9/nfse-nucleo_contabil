@@ -28,8 +28,12 @@ export function validarEntrada(e: EntradaEmissao, empresa: Empresa) {
   const tipoRetencao = String(x.tipoRetencao ?? "0");
   if (!TIPOS_RETENCAO[tipoRetencao]) throw new Error("Tipo de retenção PIS/COFINS/CSLL inválido.");
   if (tipoRetencao !== "0" && doc.length !== 14) throw new Error("Retenção de PIS/COFINS/CSLL só se aplica a tomador pessoa jurídica (CNPJ).");
+  const irrfBruto = x.irrfPerc == null || (x.irrfPerc as unknown) === "" ? 0 : Number(String(x.irrfPerc).replace(",", "."));
+  if (!Number.isFinite(irrfBruto) || irrfBruto < 0 || irrfBruto > 15) throw new Error("O percentual de IRRF deve estar entre 0 e 15%.");
+  const irrfPerc = Math.round(irrfBruto * 100) / 100;
+  if (irrfPerc > 0 && doc.length !== 14) throw new Error("Retenção de IRRF só se aplica a tomador pessoa jurídica (CNPJ).");
   return {
-    chaveIdempotencia: e.chaveIdempotencia, doc, nome: textoLivre(e.tomador?.nome, 150), email, inscricaoMunicipal, endereco, disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true,
+    chaveIdempotencia: e.chaveIdempotencia, doc, irrfPerc, nome: textoLivre(e.tomador?.nome, 150), email, inscricaoMunicipal, endereco, disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true,
     codigoServico: reg(x.codigoServico, 5, "O código do serviço da Prefeitura"), aliquota, tipoRetencao,
     nbs: reg(x.nbs, 9, "O NBS"), cClassTrib: reg(x.cClassTrib, 6, "O cClassTrib"), cIndOp: reg(x.cIndOp, 6, "O cIndOp"),
   };

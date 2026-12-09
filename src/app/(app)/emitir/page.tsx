@@ -14,7 +14,7 @@ import { formatarMoeda, validarCpfCnpj } from "@/lib/nfse/util";
 import { formatarCodigoServico, servicoPorCodigo, type ServicoNacional } from "@/lib/nfse/servicos";
 import { AMBIENTES } from "@/lib/nfse/types";
 import { DICAS_ERROS } from "@/lib/nfse/providers/nacional/erros";
-import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
+import { TIPOS_RETENCAO, calcularIrrf, calcularRetencoes } from "@/lib/nfse/providers/paulistana/retencao";
 import { EnderecoCampos } from "@/components/EnderecoCampos";
 import { BotaoLupa, CartaoCnpj, useConsultaCnpj, type DadosReceita } from "@/components/ConsultaCnpj";
 import { EventoCampos } from "@/components/EventoCampos";
@@ -46,6 +46,7 @@ export default function Emitir() {
   const [confirmar, setConfirmar] = useState(false);
   // Nota Paulistana: códigos do serviço e da Reforma Tributária (padrões vêm da empresa) + tipo de retenção.
   const [pau, setPau] = useState<{ codigoServico: string; aliquota: string; nbs: string; cClassTrib: string; cIndOp: string } | null>(null);
+  const [irrfPerc, setIrrfPerc] = useState<string | null>(null);
   const [tipoRet, setTipoRet] = useState<string | null>(null);
 
   // Valores iniciais a partir da empresa (serviço padrão) — uma única vez.
@@ -77,6 +78,10 @@ export default function Emitir() {
   const valorNum = Number(valor.replace(/\./g, "").replace(",", ".")) || 0;
   // Retenção de PIS/COFINS/CSLL: só existe para tomador pessoa jurídica; o padrão da empresa vale para PJ.
   const tipoRetEf = doc.length !== 14 ? "0" : tipoRet ?? empresa.paulistana?.retencaoPJ ?? "0";
+  const irrfEf = doc.length !== 14 ? 0 : Number(String(irrfPerc ?? empresa.paulistana?.irrfPJ ?? 0).replace(",", ".")) || 0;
+  const retVal = valorNum > 0 && TIPOS_RETENCAO[tipoRetEf] ? calcularRetencoes(valorNum, tipoRetEf) : { pis: 0, cofins: 0, csll: 0 };
+  const retTotal = Math.round((retVal.pis + retVal.cofins + retVal.csll) * 100) / 100;
+  const irrfValor = valorNum > 0 ? calcularIrrf(valorNum, irrfEf) : 0;
   const aliqPau = Number(String(pau?.aliquota ?? "").replace(",", "."));
   const pauOk = !!pau && /^\d{5}$/.test(pau.codigoServico) && aliqPau > 0 && aliqPau <= 5 && /^\d{9}$/.test(pau.nbs) && /^\d{6}$/.test(pau.cClassTrib) && /^\d{6}$/.test(pau.cIndOp);
   const valida = [
@@ -120,7 +125,7 @@ export default function Emitir() {
   async function emitir() {
     setConfirmar(false); setBusy(true); setErro(""); setResultado(null);
     try {
-      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
+      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, irrfPerc: irrfEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
       setResultado(r);
       if (r.status === "autorizada" && salvarCliente && doc && !clientes.dados.some((c) => (c.cpfCnpj || "") === doc)) {
         await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, inscricaoMunicipal: t.im.replace(/\D/g, ""), endereco: normalizarEndereco(t.end) ?? null, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
@@ -225,6 +230,13 @@ export default function Emitir() {
           {ePau && (
             <Campo rotulo="Retenção de PIS/COFINS/CSLL" dica={doc.length === 14 ? "Tomador pessoa jurídica: escolha o tipo de retenção (padrão da empresa já selecionado)." : "Sem retenção: o tomador não é pessoa jurídica (CNPJ)."}>
               <select className="input" disabled={doc.length !== 14} value={tipoRetEf} onChange={(e) => setTipoRet(e.target.value)}>{Object.entries(TIPOS_RETENCAO).map(([k, t]) => <option key={k} value={k}>{t.rotulo}</option>)}</select>
+              {retTotal > 0 && <p className="text-xs text-ink-500 mt-1">Calculado sobre o valor bruto (PIS 0,65% · COFINS 3% · CSLL 1%): R$ {String(retTotal.toFixed(2)).replace(".", ",")}. Na nota da Prefeitura o total sai num campo só ("Contribuições Sociais Retidas").</p>}
+            </Campo>
+          )}
+          {ePau && (
+            <Campo rotulo="IRRF retido (%)" dica={doc.length === 14 ? `Tomador pessoa jurídica. Ex.: 1,5 (= R$ ${String(calcularIrrf(valorNum || 0, 1.5).toFixed(2)).replace(".", ",")} neste valor). Deixe 0 se não houver retenção.` : "Sem retenção: o tomador não é pessoa jurídica (CNPJ)."}>
+              <div className="flex items-center gap-2"><input className="input sm:max-w-[8rem]" inputMode="decimal" disabled={doc.length !== 14} value={irrfPerc ?? String(empresa.paulistana?.irrfPJ ?? "")} onChange={(e) => setIrrfPerc(e.target.value.replace(/[^\d.,]/g, ""))} placeholder="0" />
+                {irrfValor > 0 && <span className="text-sm text-ink-700">= R$ {String(irrfValor.toFixed(2)).replace(".", ",")}</span>}</div>
             </Campo>
           )}
         </>)}
@@ -239,7 +251,7 @@ export default function Emitir() {
             <div className="sm:col-span-2"><dt className="label">Discriminação</dt><dd className="whitespace-pre-wrap">{disc}</dd></div>
             <div><dt className="label">Valor</dt><dd className="text-lg font-bold text-brand-900">{formatarMoeda(valorNum)}</dd></div>
             <div><dt className="label">Competência · ISS retido</dt><dd>{ePau ? "data da emissão" : dCompet.split("-").reverse().join("/")} · {issRetido ? "Sim" : "Não"}</dd></div>
-            {ePau && <div className="sm:col-span-2"><dt className="label">Retenção PIS/COFINS/CSLL</dt><dd>{TIPOS_RETENCAO[tipoRetEf]?.rotulo}</dd></div>}
+            {ePau && <div className="sm:col-span-2"><dt className="label">Retenções federais</dt><dd>{TIPOS_RETENCAO[tipoRetEf]?.rotulo}{retTotal > 0 && <span className="text-ink-500"> · R$ {String(retTotal.toFixed(2)).replace(".", ",")}</span>}<br />{irrfValor > 0 ? <>IRRF {String(irrfEf).replace(".", ",")}% · R$ {String(irrfValor.toFixed(2)).replace(".", ",")}</> : <span className="text-ink-500">IRRF não retido</span>}</dd></div>}
           </dl>
           {AMBIENTES[empresa.ambiente].fiscal && <Alerta tom="aviso">Ambiente de PRODUÇÃO: esta nota terá validade fiscal.</Alerta>}
         </>)}

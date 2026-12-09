@@ -14,6 +14,18 @@ export const TIPOS_RETENCAO: Record<string, { rotulo: string; pis: boolean; cofi
 /** Alíquotas das retenções na fonte entre pessoas jurídicas (Lei 10.833/03, art. 30). Confirmar com o contador. */
 export const ALIQ_RETENCAO = { pis: 0.65, cofins: 3, csll: 1 };
 
+/** Valores que vão no XML. A Prefeitura imprime ValorPIS/ValorCOFINS preenchidos como "valores totais da operação"
+ * (informativos) e mostra a retenção das três contribuições somada em "Contribuições Sociais Retidas" (ValorCSLL) — é
+ * assim que o emissor da própria Prefeitura envia (nota de referência: PIS 0,00, COFINS 0,00, CSLL = soma). */
+export function valoresRetencaoXml(r: { pis: number; cofins: number; csll: number }): { pis: number; cofins: number; csll: number } {
+  return { pis: 0, cofins: 0, csll: Math.round((r.pis + r.cofins + r.csll) * 100) / 100 };
+}
+
+/** IRRF retido: valor × % arredondado a centavos (ex.: 1,5% de 11.340,00 = 170,10). */
+export function calcularIrrf(valor: number, perc: number): number {
+  return Math.round(valor * perc) / 100;
+}
+
 export function calcularRetencoes(valor: number, tipo: string): { pis: number; cofins: number; csll: number } {
   const t = TIPOS_RETENCAO[tipo];
   if (!t) throw new Error("Tipo de retenção PIS/COFINS/CSLL inválido.");

@@ -4,7 +4,7 @@ import { ApiError } from "./http";
 import { lerCredencial } from "./certificados";
 import { carregarEmpresa, proximoNumero, type RespostaEmissao } from "./emissao";
 import { cancelarNfe, emitirRps } from "@/lib/nfse/providers/paulistana";
-import { SERIE_RPS, calcularRetencoes, type DadosRps } from "@/lib/nfse/providers/paulistana/xml";
+import { SERIE_RPS, calcularRetencoes, calcularIrrf, type DadosRps } from "@/lib/nfse/providers/paulistana/xml";
 import { agoraSaoPaulo, apenasDigitos } from "@/lib/nfse/util";
 import { validarEntrada } from "@/lib/nfse/providers/paulistana/entrada";
 import type { Ambiente, EntradaEmissao, Empresa } from "@/lib/nfse/types";
@@ -29,7 +29,7 @@ export async function emitirNotaPaulistana(p: { escritorioId: string; empresaId:
     ...p.entrada,
     paulistana: {
       codigoServico: c?.codigoServico || "", aliquota: c?.aliquota ?? 0, nbs: c?.nbs || "", cClassTrib: c?.cClassTrib || "", cIndOp: c?.cIndOp || "",
-      tipoRetencao: pj ? c?.retencaoPJ ?? "0" : "0", ...(p.entrada.paulistana || {}),
+      tipoRetencao: pj ? c?.retencaoPJ ?? "0" : "0", irrfPerc: pj ? c?.irrfPJ ?? 0 : 0, ...(p.entrada.paulistana || {}),
     },
   };
   const v = validarEntradaPaulistana(entrada, empresa);
@@ -48,6 +48,7 @@ export async function emitirNotaPaulistana(p: { escritorioId: string; empresaId:
       processandoDesde: FieldValue.serverTimestamp(),
       tomador: { cpfCnpj: v.doc, nome: v.nome }, servico: { codigoServico: v.codigoServico, descricao: `Código ${v.codigoServico} da Prefeitura` },
       discriminacao: v.disc, valor: v.valor, issRetido: v.issRetido, aliquotaIss: v.aliquota, tipoRetencaoPisCofins: v.tipoRetencao,
+      irrfPerc: v.irrfPerc, retencoes: { ...calcularRetencoes(v.valor, v.tipoRetencao), irrf: calcularIrrf(v.valor, v.irrfPerc) },
       criadoPor: n?.criadoPor || p.uid, ...(n ? {} : { criadoEm: FieldValue.serverTimestamp() }),
     }, { merge: true });
     return { rps: n?.rps && n.rps.ambiente === ambiente ? n.rps : null };
@@ -73,7 +74,7 @@ export async function emitirNotaPaulistana(p: { escritorioId: string; empresaId:
   const dados: DadosRps = {
     inscricaoMunicipal: empresa.inscricaoMunicipal || "", serie: SERIE_RPS, numero: rps.numero, dataEmissao: agoraSaoPaulo().data,
     issRetido: v.issRetido, valor: v.valor, codigoServico: v.codigoServico, aliquota: Number((v.aliquota / 100).toFixed(4)),
-    tomador: { cpfCnpj: v.doc, nome: v.nome, email: v.email, inscricaoMunicipal: v.inscricaoMunicipal, endereco: v.endereco }, discriminacao: v.disc, retencoes: calcularRetencoes(v.valor, v.tipoRetencao), tipoRetencao: v.tipoRetencao,
+    tomador: { cpfCnpj: v.doc, nome: v.nome, email: v.email, inscricaoMunicipal: v.inscricaoMunicipal, endereco: v.endereco }, discriminacao: v.disc, retencoes: calcularRetencoes(v.valor, v.tipoRetencao), irrf: calcularIrrf(v.valor, v.irrfPerc), tipoRetencao: v.tipoRetencao,
     nbs: v.nbs, cLocPrestacao: empresa.codigoMunicipio || COD_SP, cClassTrib: v.cClassTrib, cIndOp: v.cIndOp, indFinal: v.doc.length === 14 ? 0 : 1,
   };
   const r = await emitirRps({ cnpj: empresa.cnpj, rps: dados, cred, ambiente });

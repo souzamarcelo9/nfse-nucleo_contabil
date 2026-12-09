@@ -75,11 +75,13 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
     };
     let aliquota = 0;
     try { aliquota = normalizarAliquotaIss(x.aliquota); } catch (e: any) { throw new ApiError(400, e.message); }
+    const irrfPJ = x.irrfPJ == null || (x.irrfPJ as unknown) === "" ? 0 : Number(String(x.irrfPJ).replace(",", "."));
+    if (!Number.isFinite(irrfPJ) || irrfPJ < 0 || irrfPJ > 15) throw new ApiError(400, "O percentual de IRRF deve estar entre 0 e 15%.");
     const ret = String(x.retencaoPJ ?? "0");
     if (!TIPOS_RETENCAO[ret]) throw new ApiError(400, "Tipo de retenção PIS/COFINS/CSLL inválido.");
     out.paulistana = {
       codigoServico: dig(x.codigoServico, 5, "O código do serviço da Prefeitura"), aliquota, nbs: dig(x.nbs, 9, "O NBS"),
-      cClassTrib: dig(x.cClassTrib, 6, "O cClassTrib"), cIndOp: dig(x.cIndOp, 6, "O cIndOp"), retencaoPJ: ret,
+      cClassTrib: dig(x.cClassTrib, 6, "O cClassTrib"), cIndOp: dig(x.cIndOp, 6, "O cIndOp"), retencaoPJ: ret, irrfPJ,
     };
   }
   if (tem("aliquotaIss")) {
