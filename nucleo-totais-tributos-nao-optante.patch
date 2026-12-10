@@ -1,0 +1,148 @@
+From d9563fb9c1f922d54112f200c85750bf813d30fa Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 17:31:59 -0300
+Subject: [PATCH] =?UTF-8?q?N=C3=A3o=20optante:=20totTrib=20com=20pTotTrib?=
+ =?UTF-8?q?=20(federal/estadual/municipal)=20no=20lugar=20de=20indTotTrib?=
+ =?UTF-8?q?=20(E0713)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BqZyPJR3EbiGCisiVCZtFq
+---
+ src/components/EmpresaForm.tsx           |  5 +++++
+ src/lib/nfse/providers/nacional/erros.ts |  2 +-
+ src/lib/nfse/regimes/nao-optante.ts      | 10 ++++++----
+ src/lib/nfse/types.ts                    |  3 +++
+ src/server/empresas.ts                   |  6 ++++++
+ tests/nao-optante.test.ts                |  5 +++--
+ tests/nfse.test.ts                       |  2 +-
+ 7 files changed, 25 insertions(+), 8 deletions(-)
+
+diff --git a/src/components/EmpresaForm.tsx b/src/components/EmpresaForm.tsx
+index c312013..952573f 100644
+--- a/src/components/EmpresaForm.tsx
++++ b/src/components/EmpresaForm.tsx
+@@ -86,6 +86,11 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
+           </>) : pau ? null : (
+             <Campo rotulo="Alíquota do ISS (%) — opcional" dica="Deixe em branco: em São Paulo a Sefin aplica a alíquota do município. Só preencha se der o erro E0619."><input className="input" inputMode="decimal" value={String(d.aliquotaIss || "")} onChange={(e) => set("aliquotaIss", e.target.value.replace(",", "."))} /></Campo>
+           )}
++          {d.regime === "nao_optante" && (<>
++            {([["pTotTribFed", "Tributos federais aprox. (%)"], ["pTotTribEst", "Tributos estaduais aprox. (%)"], ["pTotTribMun", "Tributos municipais aprox. (%)"]] as const).map(([k, r]) => (
++              <Campo key={k} rotulo={r} dica="Informativo (Lei 12.741) exigido na nota do não optante. Peça os percentuais à contabilidade; 0 é aceito."><input className="input" inputMode="decimal" value={String((d as any)[k] ?? "")} onChange={(e) => set(k as any, e.target.value.replace(",", "."))} placeholder="0" /></Campo>
++            ))}
++          </>)}
+           {!pau && d.regime === "nao_optante" && (
+             <Campo rotulo="IRRF retido padrão (%) — tomador PJ" dica="Ex.: 1,5 (corretagem/comissões). Em branco ou 0 = sem retenção. Pode ser alterado a cada emissão. Confirme com o contador."><input className="input" inputMode="decimal" value={String(d.irrfPJ ?? "")} onChange={(e) => set("irrfPJ", e.target.value.replace(",", "."))} /></Campo>
+           )}
+diff --git a/src/lib/nfse/providers/nacional/erros.ts b/src/lib/nfse/providers/nacional/erros.ts
+index 3156190..06fd1c8 100644
+--- a/src/lib/nfse/providers/nacional/erros.ts
++++ b/src/lib/nfse/providers/nacional/erros.ts
+@@ -52,7 +52,7 @@ export const DICAS_ERROS: Record<string, string> = {
+   E0120: "O município não exige inscrição municipal para este contribuinte no Sistema Nacional — o sistema reenvia sem ela automaticamente.",
+   E0617: "Este município está ativo no Sistema Nacional e define a alíquota do ISS sozinho: deixe o campo \"Alíquota do ISS\" em branco no cadastro da empresa.",
+   E0619: "Para este prestador o município não define a alíquota: informe a alíquota do ISS (%) no cadastro da empresa (confirme com o contador).",
+-  E0713: "O percentual aproximado do Simples só vale para optantes. Confira se o regime da empresa está correto no cadastro.",
++  E0713: "Para empresa não optante do Simples não se informa o indicador nem o percentual do Simples no total de tributos; o sistema envia os percentuais federal/estadual/municipal do cadastro da empresa. Se aparecer de novo, confira se o regime da empresa está correto.",
+   E0116: "O município exige a inscrição municipal do prestador. Preencha-a no cadastro da empresa.",
+   E0822: "O cancelamento está fora do prazo permitido pelo município.",
+   E0823: "O cancelamento excede o valor permitido pelo município.",
+diff --git a/src/lib/nfse/regimes/nao-optante.ts b/src/lib/nfse/regimes/nao-optante.ts
+index 1880669..ecdfb91 100644
+--- a/src/lib/nfse/regimes/nao-optante.ts
++++ b/src/lib/nfse/regimes/nao-optante.ts
+@@ -3,8 +3,8 @@
+  *
+  * Regras do Anexo I respeitadas aqui:
+  *  - regApTribSN NÃO existe para não optante (só com opSimpNac = 3).
+- *  - totTrib é obrigatório: pTotTribSN é exclusivo do Simples (E0713), então vai
+- *    indTotTrib = 0 (não informar o total aproximado de tributos).
++ *  - totTrib é obrigatório e, para não optante, a Sefin recusa indTotTrib e pTotTribSN (E0713, produção 10/12/2026):
++ *    vai pTotTrib (% aproximado federal/estadual/municipal — Lei 12.741), configurável por empresa (padrão 0,00).
+  *  - pAliq: PROIBIDO quando o município de incidência está "ATIVO" no Sistema Nacional (E0617)
+  *    e OBRIGATÓRIO quando não está (E0619). Por isso só é enviado se a empresa tiver
+  *    `aliquotaIss` preenchida; em branco, a Sefin aplica a alíquota parametrizada pelo município.
+@@ -15,12 +15,14 @@ import { dec2 } from "../util";
+ import type { Empresa } from "../types";
+ import type { BlocosRegime } from "./simples-me-epp";
+ 
+-export function blocosNaoOptante(empresa: Pick<Empresa, "aliquotaIss">, issRetido: boolean, irrf = 0): BlocosRegime {
++export function blocosNaoOptante(empresa: Pick<Empresa, "aliquotaIss" | "pTotTribFed" | "pTotTribEst" | "pTotTribMun">, issRetido: boolean, irrf = 0): BlocosRegime {
+   const aliq = empresa.aliquotaIss == null || Number(empresa.aliquotaIss) === 0 ? null : Number(empresa.aliquotaIss); // vazio/0 = não enviar
+   if (aliq !== null && !(aliq > 0 && aliq <= 5)) throw new Error("Alíquota do ISS inválida: use um valor entre 0,01 e 5,00 (%).");
++  const pc = (v: unknown, nome: string) => { const n = Number(v ?? 0); if (!(n >= 0 && n < 100)) throw new Error(`Percentual aproximado de tributos (${nome}) inválido.`); return dec2(n); };
++  const totTrib = `<totTrib><pTotTrib><pTotTribFed>${pc(empresa.pTotTribFed, "federal")}</pTotTribFed><pTotTribEst>${pc(empresa.pTotTribEst, "estadual")}</pTotTribEst><pTotTribMun>${pc(empresa.pTotTribMun, "municipal")}</pTotTribMun></pTotTrib></totTrib>`;
+   return {
+     regTrib: `<regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib>`,
+-    trib: `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${issRetido ? 2 : 1}</tpRetISSQN>${aliq !== null ? `<pAliq>${dec2(aliq)}</pAliq>` : ""}</tribMun>${irrf > 0 ? `<tribFed><piscofins><CST>00</CST><tpRetPisCofins>0</tpRetPisCofins></piscofins><vRetIRRF>${dec2(irrf)}</vRetIRRF></tribFed>` : ""}<totTrib><indTotTrib>0</indTotTrib></totTrib></trib>`,
++    trib: `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${issRetido ? 2 : 1}</tpRetISSQN>${aliq !== null ? `<pAliq>${dec2(aliq)}</pAliq>` : ""}</tribMun>${irrf > 0 ? `<tribFed><piscofins><CST>00</CST><tpRetPisCofins>0</tpRetPisCofins></piscofins><vRetIRRF>${dec2(irrf)}</vRetIRRF></tribFed>` : ""}${totTrib}</trib>`,
+   };
+ }
+ 
+diff --git a/src/lib/nfse/types.ts b/src/lib/nfse/types.ts
+index bf1b702..c53601a 100644
+--- a/src/lib/nfse/types.ts
++++ b/src/lib/nfse/types.ts
+@@ -63,6 +63,9 @@ export interface Empresa {
+   codigoMunicipio: string; // IBGE do município emissor (por ora só São Paulo)
+   regime: RegimeId;
+   regApTribSN: number; // 1 = tudo apurado pelo Simples Nacional
++  pTotTribFed?: number; // % aproximado de tributos federais (não optantes, Lei 12.741)
++  pTotTribEst?: number;
++  pTotTribMun?: number;
+   pTotTribSN: number; // % aproximado de tributos (alíquota efetiva do Simples)
+   emissor?: EmissorId; // ausente = nacional
+   paulistana?: ConfigPaulistana;
+diff --git a/src/server/empresas.ts b/src/server/empresas.ts
+index 22c520f..c1617ba 100644
+--- a/src/server/empresas.ts
++++ b/src/server/empresas.ts
+@@ -60,6 +60,12 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
+     if (![1, 2, 3].includes(v)) throw new ApiError(400, "Regime de apuração do Simples inválido.");
+     out.regApTribSN = v;
+   } else if (!parcial) out.regApTribSN = 1;
++  for (const k of ["pTotTribFed", "pTotTribEst", "pTotTribMun"] as const) {
++    if (!tem(k)) continue;
++    const v = d[k] == null || d[k] === "" ? 0 : Number(String(d[k]).replace(",", "."));
++    if (!Number.isFinite(v) || v < 0 || v >= 100) throw new ApiError(400, "Os percentuais aproximados de tributos devem ficar entre 0 e 99,99.");
++    out[k] = Math.round(v * 100) / 100;
++  }
+   if (tem("pTotTribSN")) {
+     const v = Number(String(d.pTotTribSN).replace(",", "."));
+     if (!(v >= 0 && v < 100)) throw new ApiError(400, "O percentual aproximado de tributos deve estar entre 0 e 99,99.");
+diff --git a/tests/nao-optante.test.ts b/tests/nao-optante.test.ts
+index 732cd09..3645002 100644
+--- a/tests/nao-optante.test.ts
++++ b/tests/nao-optante.test.ts
+@@ -12,10 +12,11 @@ const base = {
+ };
+ const LP: Empresa = { ...EMPRESA, regime: "nao_optante" };
+ 
+-test("não optante: opSimpNac 1, sem regApTribSN/pTotTribSN/pAliq, com indTotTrib 0", () => {
++test("não optante: opSimpNac 1, sem regApTribSN/pTotTribSN/pAliq, com pTotTrib", () => {
+   const x = montarDpsXml({ ...base, empresa: LP });
+   assert.match(x, /<regTrib><opSimpNac>1<\/opSimpNac><regEspTrib>0<\/regEspTrib><\/regTrib>/);
+-  assert.match(x, /<totTrib><indTotTrib>0<\/indTotTrib><\/totTrib>/);
++  assert.match(x, /<totTrib><pTotTrib><pTotTribFed>0\.00<\/pTotTribFed><pTotTribEst>0\.00<\/pTotTribEst><pTotTribMun>0\.00<\/pTotTribMun><\/pTotTrib><\/totTrib>/);
++  assert.ok(!/indTotTrib|pTotTribSN/.test(x));
+   assert.ok(!/regApTribSN|pTotTribSN|pAliq/.test(x));
+ });
+ 
+diff --git a/tests/nfse.test.ts b/tests/nfse.test.ts
+index e1c94cb..82065cf 100644
+--- a/tests/nfse.test.ts
++++ b/tests/nfse.test.ts
+@@ -114,7 +114,7 @@ test("não optante com IRRF retido: tribFed com vRetIRRF e PIS/COFINS/CSLL não
+   const sem = montarDpsXml({ ...params, empresa: emp, cTribNac: "100501", cTribMun: "", valor: 1125 });
+   assert.ok(!sem.includes("tribFed") && !sem.includes("vRetIRRF"));
+   const com = montarDpsXml({ ...params, empresa: emp, cTribNac: "100501", cTribMun: "", valor: 1125, irrf: 16.88, tomador: { cpfCnpj: "18092044000154", nome: "ENCORE EMPREENDIMENTOS IMOBILIARIOS LTDA" } });
+-  assert.match(com, /<\/tribMun><tribFed><piscofins><CST>00<\/CST><tpRetPisCofins>0<\/tpRetPisCofins><\/piscofins><vRetIRRF>16\.88<\/vRetIRRF><\/tribFed><totTrib><indTotTrib>0<\/indTotTrib><\/totTrib>/);
++  assert.match(com, /<\/tribMun><tribFed><piscofins><CST>00<\/CST><tpRetPisCofins>0<\/tpRetPisCofins><\/piscofins><vRetIRRF>16\.88<\/vRetIRRF><\/tribFed><totTrib><pTotTrib>/);
+   // Simples não leva IRRF
+   assert.ok(!montarDpsXml({ ...params, irrf: 16.88 }).includes("vRetIRRF"));
+ });
+-- 
+2.43.0
+

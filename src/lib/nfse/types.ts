@@ -63,6 +63,9 @@ export interface Empresa {
   codigoMunicipio: string; // IBGE do município emissor (por ora só São Paulo)
   regime: RegimeId;
   regApTribSN: number; // 1 = tudo apurado pelo Simples Nacional
+  pTotTribFed?: number; // % aproximado de tributos federais (não optantes, Lei 12.741)
+  pTotTribEst?: number;
+  pTotTribMun?: number;
   pTotTribSN: number; // % aproximado de tributos (alíquota efetiva do Simples)
   emissor?: EmissorId; // ausente = nacional
   paulistana?: ConfigPaulistana;

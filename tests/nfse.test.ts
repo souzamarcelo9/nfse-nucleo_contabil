@@ -114,7 +114,7 @@ test("não optante com IRRF retido: tribFed com vRetIRRF e PIS/COFINS/CSLL não 
   const sem = montarDpsXml({ ...params, empresa: emp, cTribNac: "100501", cTribMun: "", valor: 1125 });
   assert.ok(!sem.includes("tribFed") && !sem.includes("vRetIRRF"));
   const com = montarDpsXml({ ...params, empresa: emp, cTribNac: "100501", cTribMun: "", valor: 1125, irrf: 16.88, tomador: { cpfCnpj: "18092044000154", nome: "ENCORE EMPREENDIMENTOS IMOBILIARIOS LTDA" } });
-  assert.match(com, /<\/tribMun><tribFed><piscofins><CST>00<\/CST><tpRetPisCofins>0<\/tpRetPisCofins><\/piscofins><vRetIRRF>16\.88<\/vRetIRRF><\/tribFed><totTrib><indTotTrib>0<\/indTotTrib><\/totTrib>/);
+  assert.match(com, /<\/tribMun><tribFed><piscofins><CST>00<\/CST><tpRetPisCofins>0<\/tpRetPisCofins><\/piscofins><vRetIRRF>16\.88<\/vRetIRRF><\/tribFed><totTrib><pTotTrib>/);
   // Simples não leva IRRF
   assert.ok(!montarDpsXml({ ...params, irrf: 16.88 }).includes("vRetIRRF"));
 });

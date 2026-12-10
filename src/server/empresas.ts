@@ -60,6 +60,12 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
     if (![1, 2, 3].includes(v)) throw new ApiError(400, "Regime de apuração do Simples inválido.");
     out.regApTribSN = v;
   } else if (!parcial) out.regApTribSN = 1;
+  for (const k of ["pTotTribFed", "pTotTribEst", "pTotTribMun"] as const) {
+    if (!tem(k)) continue;
+    const v = d[k] == null || d[k] === "" ? 0 : Number(String(d[k]).replace(",", "."));
+    if (!Number.isFinite(v) || v < 0 || v >= 100) throw new ApiError(400, "Os percentuais aproximados de tributos devem ficar entre 0 e 99,99.");
+    out[k] = Math.round(v * 100) / 100;
+  }
   if (tem("pTotTribSN")) {
     const v = Number(String(d.pTotTribSN).replace(",", "."));
     if (!(v >= 0 && v < 100)) throw new ApiError(400, "O percentual aproximado de tributos deve estar entre 0 e 99,99.");

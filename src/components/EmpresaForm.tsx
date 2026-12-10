@@ -86,6 +86,11 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
           </>) : pau ? null : (
             <Campo rotulo="Alíquota do ISS (%) — opcional" dica="Deixe em branco: em São Paulo a Sefin aplica a alíquota do município. Só preencha se der o erro E0619."><input className="input" inputMode="decimal" value={String(d.aliquotaIss || "")} onChange={(e) => set("aliquotaIss", e.target.value.replace(",", "."))} /></Campo>
           )}
+          {d.regime === "nao_optante" && (<>
+            {([["pTotTribFed", "Tributos federais aprox. (%)"], ["pTotTribEst", "Tributos estaduais aprox. (%)"], ["pTotTribMun", "Tributos municipais aprox. (%)"]] as const).map(([k, r]) => (
+              <Campo key={k} rotulo={r} dica="Informativo (Lei 12.741) exigido na nota do não optante. Peça os percentuais à contabilidade; 0 é aceito."><input className="input" inputMode="decimal" value={String((d as any)[k] ?? "")} onChange={(e) => set(k as any, e.target.value.replace(",", "."))} placeholder="0" /></Campo>
+            ))}
+          </>)}
           {!pau && d.regime === "nao_optante" && (
             <Campo rotulo="IRRF retido padrão (%) — tomador PJ" dica="Ex.: 1,5 (corretagem/comissões). Em branco ou 0 = sem retenção. Pode ser alterado a cada emissão. Confirme com o contador."><input className="input" inputMode="decimal" value={String(d.irrfPJ ?? "")} onChange={(e) => set("irrfPJ", e.target.value.replace(",", "."))} /></Campo>
           )}

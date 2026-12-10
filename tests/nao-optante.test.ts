@@ -12,10 +12,11 @@ const base = {
 };
 const LP: Empresa = { ...EMPRESA, regime: "nao_optante" };
 
-test("não optante: opSimpNac 1, sem regApTribSN/pTotTribSN/pAliq, com indTotTrib 0", () => {
+test("não optante: opSimpNac 1, sem regApTribSN/pTotTribSN/pAliq, com pTotTrib", () => {
   const x = montarDpsXml({ ...base, empresa: LP });
   assert.match(x, /<regTrib><opSimpNac>1<\/opSimpNac><regEspTrib>0<\/regEspTrib><\/regTrib>/);
-  assert.match(x, /<totTrib><indTotTrib>0<\/indTotTrib><\/totTrib>/);
+  assert.match(x, /<totTrib><pTotTrib><pTotTribFed>0\.00<\/pTotTribFed><pTotTribEst>0\.00<\/pTotTribEst><pTotTribMun>0\.00<\/pTotTribMun><\/pTotTrib><\/totTrib>/);
+  assert.ok(!/indTotTrib|pTotTribSN/.test(x));
   assert.ok(!/regApTribSN|pTotTribSN|pAliq/.test(x));
 });
 
