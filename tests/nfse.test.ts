@@ -112,9 +112,9 @@ test("CPF/CNPJ e horário de São Paulo", () => {
 test("não optante com IRRF retido: tribFed com vRetIRRF e PIS/COFINS/CSLL não retidos, na ordem do XSD", () => {
   const emp = { ...EMPRESA, regime: "nao_optante" as const };
   const sem = montarDpsXml({ ...params, empresa: emp, cTribNac: "100501", cTribMun: "", valor: 1125 });
-  assert.ok(!sem.includes("tribFed") && !sem.includes("vRetIRRF"));
+  assert.ok(!sem.includes("vRetIRRF"));
   const com = montarDpsXml({ ...params, empresa: emp, cTribNac: "100501", cTribMun: "", valor: 1125, irrf: 16.88, tomador: { cpfCnpj: "18092044000154", nome: "ENCORE EMPREENDIMENTOS IMOBILIARIOS LTDA" } });
-  assert.match(com, /<\/tribMun><tribFed><piscofins><CST>00<\/CST><tpRetPisCofins>0<\/tpRetPisCofins><\/piscofins><vRetIRRF>16\.88<\/vRetIRRF><\/tribFed><totTrib><pTotTrib>/);
+  assert.match(com, /<\/tribMun><tribFed><piscofins><CST>01<\/CST><pAliqPis>0\.65<\/pAliqPis><pAliqCofins>3\.00<\/pAliqCofins><tpRetPisCofins>0<\/tpRetPisCofins><\/piscofins><vRetIRRF>16\.88<\/vRetIRRF><\/tribFed><totTrib><pTotTrib>/);
   // Simples não leva IRRF
   assert.ok(!montarDpsXml({ ...params, irrf: 16.88 }).includes("vRetIRRF"));
 });
@@ -126,4 +126,31 @@ test("municípios: Sinop cadastrado; qualquer IBGE válido cai no padrão nacion
   assert.ok(!ibgeValido("5107900") && !ibgeValido("123") && !ibgeValido("9999999"));
   assert.equal(municipioPorIbge("4106902").provedor, "nacional"); // Curitiba: sem cadastro próprio
   assert.throws(() => municipioPorIbge("4106900"), /inválido/);
+});
+
+test("Syara (não optante, imobiliária): DPS idêntica, do <serv> ao fim, à nota autorizada pelo portal nacional (03/12/2026)", () => {
+  const emp = { ...EMPRESA, cnpj: "27204412000108", codigoMunicipio: "5107909", regime: "nao_optante" as const, pTotTribFed: 11.33, pTotTribEst: 0, pTotTribMun: 4,
+    ibscbs: { ativo: true, nbs: "110012100", cst: "200", cClassTrib: "200046", cIndOp: "020301", tpOper: "1" } };
+  const x = montarDpsXml({
+    ambiente: "producao", dhEmi: "2026-12-03T17:09:03-03:00", dCompet: "2026-12-03", empresa: emp, nDPS: 4, serie: "70000", incluirIM: false,
+    cTribNac: "100501", cTribMun: "", discriminacao: "comissao referente a venda de uma casa", valor: 5000, issRetido: true, irrf: 75,
+    tomador: { cpfCnpj: "79119855000196", nome: "EXPAND EMPREENDIMENTOS IMOBILIARIOS LTDA" },
+    imovel: { cep: "78558782", logradouro: "PROJETADA H", numero: "4929", bairro: "JARDIM ORIENTE" },
+    esquema: { finNFSe: false, indDest: false },
+  });
+  const ref = '<serv><locPrest><cLocPrestacao>5107909</cLocPrestacao></locPrest><cServ><cTribNac>100501</cTribNac><xDescServ>comissao referente a venda de uma casa</xDescServ><cNBS>110012100</cNBS></cServ></serv><valores><vServPrest><vServ>5000.00</vServ></vServPrest><trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>2</tpRetISSQN></tribMun><tribFed><piscofins><CST>01</CST><pAliqPis>0.65</pAliqPis><pAliqCofins>3.00</pAliqCofins><tpRetPisCofins>0</tpRetPisCofins></piscofins><vRetIRRF>75.00</vRetIRRF></tribFed><totTrib><pTotTrib><pTotTribFed>11.33</pTotTribFed><pTotTribEst>0.00</pTotTribEst><pTotTribMun>4.00</pTotTribMun></pTotTrib></totTrib></trib></valores><IBSCBS><finNFSe>0</finNFSe><indFinal>0</indFinal><cIndOp>020301</cIndOp><tpOper>1</tpOper><indDest>0</indDest><imovel><end><CEP>78558782</CEP><xLgr>PROJETADA H</xLgr><nro>4929</nro><xBairro>JARDIM ORIENTE</xBairro></end></imovel><valores><trib><gIBSCBS><CST>200</CST><cClassTrib>200046</cClassTrib></gIBSCBS></trib></valores></IBSCBS></infDPS></DPS>';
+  assert.equal(x.slice(x.indexOf("<serv>")), ref);
+  // com CIB no lugar do endereço
+  assert.match(montarDpsXml({ ...{ ambiente: "producao" as const, dhEmi: "2026-12-03T17:09:03-03:00", dCompet: "2026-12-03", empresa: emp, nDPS: 4, incluirIM: false, cTribNac: "100501", cTribMun: "", discriminacao: "x", valor: 5000, issRetido: false, tomador: {}, imovel: { cib: "24881490", cep: "", logradouro: "", numero: "", bairro: "" } } }), /<imovel><cCIB>24881490<\/cCIB><\/imovel>/);
+});
+
+test("IBS/CBS: normalização da configuração e do imóvel", async () => {
+  const { normalizarConfigIbsCbs, normalizarImovel, IBSCBS_IMOBILIARIA } = await import("../src/lib/nfse/imovel");
+  assert.deepEqual(normalizarConfigIbsCbs(IBSCBS_IMOBILIARIA), IBSCBS_IMOBILIARIA);
+  assert.equal(normalizarConfigIbsCbs({ ativo: false, nbs: "x" }).ativo, false);
+  assert.throws(() => normalizarConfigIbsCbs({ ativo: true, nbs: "123", cst: "200", cClassTrib: "200046", cIndOp: "020301" }), /NBS/);
+  assert.equal(normalizarImovel({}), undefined);
+  assert.throws(() => normalizarImovel({ cep: "78558782" }), /logradouro/);
+  assert.throws(() => normalizarImovel({ cib: "123" }), /8 caracteres/);
+  assert.equal(normalizarImovel({ cib: "24881490" })!.cib, "24881490");
 });

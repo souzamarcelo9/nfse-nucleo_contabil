@@ -17,7 +17,8 @@ test("não optante: opSimpNac 1, sem regApTribSN/pTotTribSN/pAliq, com pTotTrib"
   assert.match(x, /<regTrib><opSimpNac>1<\/opSimpNac><regEspTrib>0<\/regEspTrib><\/regTrib>/);
   assert.match(x, /<totTrib><pTotTrib><pTotTribFed>0\.00<\/pTotTribFed><pTotTribEst>0\.00<\/pTotTribEst><pTotTribMun>0\.00<\/pTotTribMun><\/pTotTrib><\/totTrib>/);
   assert.ok(!/indTotTrib|pTotTribSN/.test(x));
-  assert.ok(!/regApTribSN|pTotTribSN|pAliq/.test(x));
+  assert.ok(!/regApTribSN|pTotTribSN|<pAliq>/.test(x));
+  assert.match(x, /<tribFed><piscofins><CST>01<\/CST><pAliqPis>0\.65<\/pAliqPis><pAliqCofins>3\.00<\/pAliqCofins><tpRetPisCofins>0<\/tpRetPisCofins><\/piscofins><\/tribFed>/);
 });
 
 test("não optante com alíquota informada: pAliq logo após tpRetISSQN (e retido = 2)", () => {
@@ -26,7 +27,7 @@ test("não optante com alíquota informada: pAliq logo após tpRetISSQN (e retid
 });
 
 test("alíquota 0/vazia = não envia; fora de 0,01–5 é recusada", () => {
-  assert.ok(!montarDpsXml({ ...base, empresa: { ...LP, aliquotaIss: 0 } }).includes("pAliq"));
+  assert.ok(!montarDpsXml({ ...base, empresa: { ...LP, aliquotaIss: 0 } }).includes("<pAliq>"));
   assert.throws(() => montarDpsXml({ ...base, empresa: { ...LP, aliquotaIss: 7 } }), /Alíquota do ISS inválida/);
 });
 

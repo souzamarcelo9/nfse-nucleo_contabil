@@ -21,6 +21,7 @@ import { EventoCampos } from "@/components/EventoCampos";
 import { EVENTO_VAZIO, eventoObrigatorio, normalizarEvento } from "@/lib/nfse/evento";
 import { ENDERECO_VAZIO, faltasEnderecoNacional, normalizarEndereco } from "@/lib/nfse/tomador";
 import type { AtvEvento, EnderecoTomador } from "@/lib/nfse/types";
+import { normalizarImovel } from "@/lib/nfse/imovel";
 
 const PASSOS = ["Pessoas", "Serviço", "Valores", "Revisão"];
 const novoId = () => (crypto.randomUUID?.() || `${Date.now()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").padEnd(24, "0");
@@ -33,6 +34,8 @@ export default function Emitir() {
   const [t, setT] = useState<{ cpfCnpj: string; nome: string; email: string; fone: string; im: string; end: EnderecoTomador }>({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } });
   const [serv, setServ] = useState<ServicoNacional | null>(null);
   const [ev, setEv] = useState<AtvEvento>({ ...EVENTO_VAZIO });
+  const [imCib, setImCib] = useState("");
+  const [imEnd, setImEnd] = useState<EnderecoTomador>({ ...ENDERECO_VAZIO });
   const [codigos, setCodigos] = useState<{ lista: { c: string; aliquota: number | null }[]; parcial: boolean; doCache: boolean } | null>(null);
   const [buscandoCodigos, setBuscandoCodigos] = useState(false);
   const [cTribMun, setCTribMun] = useState<string | null>(null);
@@ -77,6 +80,7 @@ export default function Emitir() {
         setIrrfPerc(String(n.irrfPerc ?? ""));
         setCTribMun(errouMun ? "" : n.servico?.cTribMun || "");
         if (n.atvEvento) setEv({ ...EVENTO_VAZIO, ...n.atvEvento });
+        if (n.imovel) { setImCib(n.imovel.cib || ""); setImEnd({ ...ENDERECO_VAZIO, cep: n.imovel.cep || "", logradouro: n.imovel.logradouro || "", numero: n.imovel.numero || "", complemento: n.imovel.complemento || "", bairro: n.imovel.bairro || "" }); }
       }
       setReenvio({ id, erros: n.erros || [], resumo: n.resumo || "", numero: n.numeroNfse });
       setPasso(3);
@@ -159,7 +163,7 @@ export default function Emitir() {
   async function emitir() {
     setConfirmar(false); setBusy(true); setErro(""); setResultado(null);
     try {
-      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, irrfPerc: irrfEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, irrfPerc: irrfEf, ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
+      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, irrfPerc: irrfEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, irrfPerc: irrfEf, ...(empresa!.ibscbs?.ativo ? { imovel: { cib: imCib, cep: imEnd.cep, logradouro: imEnd.logradouro, numero: imEnd.numero, complemento: imEnd.complemento, bairro: imEnd.bairro } } : {}), ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
       setResultado(r);
       if (reenvio && r.status === "autorizada") { // a tentativa rejeitada foi substituída: tira da lista
         await api(`/api/e/${escritorioId}/notas/${reenvio.id}`, { metodo: "DELETE" }).catch(() => {});
@@ -170,7 +174,7 @@ export default function Emitir() {
       }
     } catch (e: any) { setErro(e.message); setResultado(e.dados || null); } finally { setBusy(false); }
   }
-  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); setEv({ ...EVENTO_VAZIO }); }
+  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); setEv({ ...EVENTO_VAZIO }); setImCib(""); setImEnd({ ...ENDERECO_VAZIO }); }
 
   if (resultado?.status === "autorizada" || resultado?.status === "validada") return (
     <div className="card p-8 text-center space-y-4 max-w-xl mx-auto">
@@ -270,6 +274,16 @@ export default function Emitir() {
           )}
           {conf && <Alerta tom={conf.tom}>{conf.t}</Alerta>}
           {!ePau && eventoObrigatorio(serv) && <EventoCampos valor={ev} onChange={setEv} onErro={setErro} />}
+          {!ePau && empresa.ibscbs?.ativo && (
+            <div className="rounded-lg border border-brand-100 bg-brand-50/40 p-4 space-y-3">
+              <div>
+                <p className="font-medium text-sm">Imóvel da operação (IBS/CBS)</p>
+                <p className="text-xs text-ink-500">O portal nacional pede o imóvel nas operações imobiliárias. Informe o CIB ou o endereço do imóvel.</p>
+              </div>
+              <Campo rotulo="CIB — Cadastro Imobiliário Brasileiro (8 caracteres, opcional)"><input className="input sm:max-w-xs" maxLength={8} value={imCib} onChange={(e) => setImCib(e.target.value.toUpperCase())} /></Campo>
+              {!imCib && <div><span className="label">Ou o endereço do imóvel</span><EnderecoCampos valor={imEnd} onChange={setImEnd} onErro={setErro} /></div>}
+            </div>
+          )}
           <Campo rotulo="Discriminação do serviço" dica={`${disc.length}/1000`}><textarea className="input" rows={5} maxLength={1000} value={disc} onChange={(e) => setDisc(e.target.value)} placeholder="Ex.: Serviços de consultoria prestados em outubro/2026." /></Campo>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={issRetido} onChange={(e) => setIssRetido(e.target.checked)} /> ISS retido pelo tomador</label>
           {ePau && (

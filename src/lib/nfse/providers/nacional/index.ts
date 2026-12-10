@@ -52,7 +52,7 @@ export const provedorNacional: ProvedorNfse = {
       incluirIM, cTribNac: entrada.cTribNac, cTribMun, discriminacao: entrada.discriminacao,
       valor: entrada.valor, issRetido: entrada.issRetido, irrf: entrada.irrfValor, tomador: entrada.tomador,
       // Evento: o local da prestação é o município do endereço do evento (E0398 exige que o CEP pertença a ele).
-      atvEvento: entrada.atvEvento, cLocPrestacao: municipioDoEvento(entrada.atvEvento) || undefined,
+      imovel: entrada.imovel, atvEvento: entrada.atvEvento, cLocPrestacao: municipioDoEvento(entrada.atvEvento) || undefined,
     });
 
     let incluirIM = empresa.nfseEnviaIM === true;

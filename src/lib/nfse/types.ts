@@ -63,6 +63,9 @@ export interface Empresa {
   codigoMunicipio: string; // IBGE do município emissor (por ora só São Paulo)
   regime: RegimeId;
   regApTribSN: number; // 1 = tudo apurado pelo Simples Nacional
+  ibscbs?: ConfigIbsCbs; // NBS + grupo IBS/CBS no DPS (como o portal nacional)
+  pAliqPis?: number; // não optante: alíquotas informadas no grupo piscofins (padrão 0,65 / 3,00 — Lucro Presumido)
+  pAliqCofins?: number;
   pTotTribFed?: number; // % aproximado de tributos federais (não optantes, Lei 12.741)
   pTotTribEst?: number;
   pTotTribMun?: number;
@@ -112,6 +115,11 @@ export interface ErroSefin {
   complemento: string;
 }
 
+/** IBS/CBS + NBS no Emissor Nacional (opcional por empresa). */
+export interface ConfigIbsCbs { ativo: boolean; nbs: string; cst: string; cClassTrib: string; cIndOp: string; tpOper: string }
+/** Imóvel da operação (grupo imovel do IBSCBS): CIB OU endereço. */
+export interface ImovelNota { cib?: string; cep: string; logradouro: string; numero: string; complemento?: string; bairro: string }
+
 export interface EntradaEmissao {
   chaveIdempotencia: string; // uuid gerado no navegador: o mesmo clique nunca emite duas notas
   tomador: TomadorNota;
@@ -122,6 +130,7 @@ export interface EntradaEmissao {
   issRetido: boolean;
   dCompet?: string; // AAAA-MM-DD (padrão: hoje)
   atvEvento?: AtvEvento; // serviços do item 12 (eventos)
+  imovel?: ImovelNota; // grupo IBSCBS/imovel (empresas com IBS/CBS ativo)
   irrfPerc?: number; // % de IRRF retido (só não optantes e tomador PJ); no Nacional vai em tribFed/vRetIRRF
   irrfValor?: number; // calculado no servidor: valor × irrfPerc
   /** Só para empresas da Nota Paulistana (no lugar de cTribNac/cTribMun). */

@@ -14,6 +14,7 @@ import { municipioPorIbge } from "@/lib/nfse/municipios";
 import { servicoPorCodigo, restricaoServico } from "@/lib/nfse/servicos";
 import { eventoObrigatorio, eventoPermitido, normalizarEvento } from "@/lib/nfse/evento";
 import { apenasDigitos, textoLivre, validarCpfCnpj } from "@/lib/nfse/util";
+import { normalizarImovel } from "@/lib/nfse/imovel";
 import { calcularIrrf } from "@/lib/nfse/providers/paulistana/retencao";
 import type { Ambiente, EntradaEmissao, Empresa } from "@/lib/nfse/types";
 
@@ -47,6 +48,8 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
   if (eventoObrigatorio(serv) || (eventoPermitido(serv) && e.atvEvento)) {
     try { atvEvento = normalizarEvento(e.atvEvento); } catch (err) { throw new ApiError(400, (err as Error).message); }
   }
+  let imovel;
+  try { imovel = normalizarImovel(e.imovel); } catch (err) { throw new ApiError(400, (err as Error).message); }
   const faltas = faltasEnderecoNacional(endereco);
   if (faltas.length) throw new ApiError(400, `Endereço do tomador incompleto: informe ${faltas.join(", ")} (ou deixe o endereço em branco).`);
   const irrfBruto = e.irrfPerc == null || (e.irrfPerc as unknown) === "" ? undefined : Number(String(e.irrfPerc).replace(",", "."));
@@ -54,6 +57,7 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
   if (irrfBruto && doc.length !== 14) throw new ApiError(400, "Retenção de IRRF só se aplica a tomador pessoa jurídica (CNPJ).");
   return {
     chaveIdempotencia: e.chaveIdempotencia,
+    ...(imovel ? { imovel } : {}),
     ...(irrfBruto !== undefined ? { irrfPerc: Math.round(irrfBruto * 100) / 100 } : {}),
     tomador: { cpfCnpj: doc, nome: textoLivre(e.tomador?.nome, 150), email: String(e.tomador?.email || "").trim().slice(0, 80), fone: apenasDigitos(e.tomador?.fone), ...(inscricaoMunicipal ? { inscricaoMunicipal } : {}), ...(endereco ? { endereco } : {}) },
     cTribNac: serv.c, cTribMun: mun, discriminacao: disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true, dCompet, ...(atvEvento ? { atvEvento } : {}),
@@ -107,7 +111,7 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
       empresaId: p.empresaId, empresaCnpj: empresa.cnpj, empresaNome: empresa.razaoSocial, ambiente, status: "processando",
       processandoDesde: FieldValue.serverTimestamp(),
       tomador: entrada.tomador, servico: { cTribNac: entrada.cTribNac, cTribMun: entrada.cTribMun || "", descricao: servicoPorCodigo(entrada.cTribNac)?.d || "" },
-      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido, irrfPerc: entrada.irrfPerc ?? 0, irrfValor: entrada.irrfValor ?? 0, atvEvento: entrada.atvEvento ?? null,
+      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido, irrfPerc: entrada.irrfPerc ?? 0, irrfValor: entrada.irrfValor ?? 0, imovel: entrada.imovel ?? null, atvEvento: entrada.atvEvento ?? null,
       competencia: entrada.dCompet || null, criadoPor: n?.criadoPor || p.uid, ...(n ? {} : { criadoEm: FieldValue.serverTimestamp() }),
     }, { merge: true });
     return { reaproveitada, dpsExistente: reaproveitada ? n!.dps : null };

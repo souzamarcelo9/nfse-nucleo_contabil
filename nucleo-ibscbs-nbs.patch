@@ -1,0 +1,424 @@
+From 34fd3424063d18603faecf73e43ce91515ea7b90 Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 17:53:24 -0300
+Subject: [PATCH] =?UTF-8?q?Emissor=20Nacional:=20NBS=20e=20grupo=20IBS/CBS?=
+ =?UTF-8?q?=20(com=20im=C3=B3vel),=20PIS/COFINS=20no=20tribFed=20=E2=80=94?=
+ =?UTF-8?q?=20DPS=20igual=20=C3=A0=20do=20portal=20para=20a=20Syara?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BqZyPJR3EbiGCisiVCZtFq
+---
+ src/app/(app)/emitir/page.tsx            | 18 +++++++++++--
+ src/components/EmpresaForm.tsx           | 19 ++++++++++++++
+ src/lib/nfse/imovel.ts                   | 33 ++++++++++++++++++++++++
+ src/lib/nfse/layouts/dps-1.01.ts         | 11 ++++++--
+ src/lib/nfse/providers/nacional/index.ts |  2 +-
+ src/lib/nfse/regimes/nao-optante.ts      | 10 ++++---
+ src/lib/nfse/types.ts                    |  9 +++++++
+ src/server/emissao.ts                    |  6 ++++-
+ src/server/empresas.ts                   | 10 +++++++
+ tests/nao-optante.test.ts                |  5 ++--
+ tests/nfse.test.ts                       | 31 ++++++++++++++++++++--
+ 11 files changed, 140 insertions(+), 14 deletions(-)
+ create mode 100644 src/lib/nfse/imovel.ts
+
+diff --git a/src/app/(app)/emitir/page.tsx b/src/app/(app)/emitir/page.tsx
+index ef3ee0c..cdde283 100644
+--- a/src/app/(app)/emitir/page.tsx
++++ b/src/app/(app)/emitir/page.tsx
+@@ -21,6 +21,7 @@ import { EventoCampos } from "@/components/EventoCampos";
+ import { EVENTO_VAZIO, eventoObrigatorio, normalizarEvento } from "@/lib/nfse/evento";
+ import { ENDERECO_VAZIO, faltasEnderecoNacional, normalizarEndereco } from "@/lib/nfse/tomador";
+ import type { AtvEvento, EnderecoTomador } from "@/lib/nfse/types";
++import { normalizarImovel } from "@/lib/nfse/imovel";
+ 
+ const PASSOS = ["Pessoas", "Serviço", "Valores", "Revisão"];
+ const novoId = () => (crypto.randomUUID?.() || `${Date.now()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").padEnd(24, "0");
+@@ -33,6 +34,8 @@ export default function Emitir() {
+   const [t, setT] = useState<{ cpfCnpj: string; nome: string; email: string; fone: string; im: string; end: EnderecoTomador }>({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } });
+   const [serv, setServ] = useState<ServicoNacional | null>(null);
+   const [ev, setEv] = useState<AtvEvento>({ ...EVENTO_VAZIO });
++  const [imCib, setImCib] = useState("");
++  const [imEnd, setImEnd] = useState<EnderecoTomador>({ ...ENDERECO_VAZIO });
+   const [codigos, setCodigos] = useState<{ lista: { c: string; aliquota: number | null }[]; parcial: boolean; doCache: boolean } | null>(null);
+   const [buscandoCodigos, setBuscandoCodigos] = useState(false);
+   const [cTribMun, setCTribMun] = useState<string | null>(null);
+@@ -77,6 +80,7 @@ export default function Emitir() {
+         setIrrfPerc(String(n.irrfPerc ?? ""));
+         setCTribMun(errouMun ? "" : n.servico?.cTribMun || "");
+         if (n.atvEvento) setEv({ ...EVENTO_VAZIO, ...n.atvEvento });
++        if (n.imovel) { setImCib(n.imovel.cib || ""); setImEnd({ ...ENDERECO_VAZIO, cep: n.imovel.cep || "", logradouro: n.imovel.logradouro || "", numero: n.imovel.numero || "", complemento: n.imovel.complemento || "", bairro: n.imovel.bairro || "" }); }
+       }
+       setReenvio({ id, erros: n.erros || [], resumo: n.resumo || "", numero: n.numeroNfse });
+       setPasso(3);
+@@ -159,7 +163,7 @@ export default function Emitir() {
+   async function emitir() {
+     setConfirmar(false); setBusy(true); setErro(""); setResultado(null);
+     try {
+-      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, irrfPerc: irrfEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, irrfPerc: irrfEf, ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
++      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, irrfPerc: irrfEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, irrfPerc: irrfEf, ...(empresa!.ibscbs?.ativo ? { imovel: { cib: imCib, cep: imEnd.cep, logradouro: imEnd.logradouro, numero: imEnd.numero, complemento: imEnd.complemento, bairro: imEnd.bairro } } : {}), ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
+       setResultado(r);
+       if (reenvio && r.status === "autorizada") { // a tentativa rejeitada foi substituída: tira da lista
+         await api(`/api/e/${escritorioId}/notas/${reenvio.id}`, { metodo: "DELETE" }).catch(() => {});
+@@ -170,7 +174,7 @@ export default function Emitir() {
+       }
+     } catch (e: any) { setErro(e.message); setResultado(e.dados || null); } finally { setBusy(false); }
+   }
+-  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); setEv({ ...EVENTO_VAZIO }); }
++  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); setEv({ ...EVENTO_VAZIO }); setImCib(""); setImEnd({ ...ENDERECO_VAZIO }); }
+ 
+   if (resultado?.status === "autorizada" || resultado?.status === "validada") return (
+     <div className="card p-8 text-center space-y-4 max-w-xl mx-auto">
+@@ -270,6 +274,16 @@ export default function Emitir() {
+           )}
+           {conf && <Alerta tom={conf.tom}>{conf.t}</Alerta>}
+           {!ePau && eventoObrigatorio(serv) && <EventoCampos valor={ev} onChange={setEv} onErro={setErro} />}
++          {!ePau && empresa.ibscbs?.ativo && (
++            <div className="rounded-lg border border-brand-100 bg-brand-50/40 p-4 space-y-3">
++              <div>
++                <p className="font-medium text-sm">Imóvel da operação (IBS/CBS)</p>
++                <p className="text-xs text-ink-500">O portal nacional pede o imóvel nas operações imobiliárias. Informe o CIB ou o endereço do imóvel.</p>
++              </div>
++              <Campo rotulo="CIB — Cadastro Imobiliário Brasileiro (8 caracteres, opcional)"><input className="input sm:max-w-xs" maxLength={8} value={imCib} onChange={(e) => setImCib(e.target.value.toUpperCase())} /></Campo>
++              {!imCib && <div><span className="label">Ou o endereço do imóvel</span><EnderecoCampos valor={imEnd} onChange={setImEnd} onErro={setErro} /></div>}
++            </div>
++          )}
+           <Campo rotulo="Discriminação do serviço" dica={`${disc.length}/1000`}><textarea className="input" rows={5} maxLength={1000} value={disc} onChange={(e) => setDisc(e.target.value)} placeholder="Ex.: Serviços de consultoria prestados em outubro/2026." /></Campo>
+           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={issRetido} onChange={(e) => setIssRetido(e.target.checked)} /> ISS retido pelo tomador</label>
+           {ePau && (
+diff --git a/src/components/EmpresaForm.tsx b/src/components/EmpresaForm.tsx
+index 952573f..c7e3d70 100644
+--- a/src/components/EmpresaForm.tsx
++++ b/src/components/EmpresaForm.tsx
+@@ -7,6 +7,7 @@ import { mascaraCep, mascaraCpfCnpj } from "@/lib/formatos";
+ import { SERVICOS, formatarCodigoServico } from "@/lib/nfse/servicos";
+ import { AMBIENTES, type ConfigPaulistana, type Empresa } from "@/lib/nfse/types";
+ import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
++import { IBSCBS_IMOBILIARIA, IBSCBS_VAZIO } from "@/lib/nfse/imovel";
+ 
+ type Dados = Partial<Empresa> & { endereco?: NonNullable<Empresa["endereco"]> };
+ 
+@@ -91,6 +92,24 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
+               <Campo key={k} rotulo={r} dica="Informativo (Lei 12.741) exigido na nota do não optante. Peça os percentuais à contabilidade; 0 é aceito."><input className="input" inputMode="decimal" value={String((d as any)[k] ?? "")} onChange={(e) => set(k as any, e.target.value.replace(",", "."))} placeholder="0" /></Campo>
+             ))}
+           </>)}
++          {!pau && d.regime === "nao_optante" && (<>
++            <Campo rotulo="PIS (%) informado na nota" dica="Padrão do Lucro Presumido: 0,65. Lucro Real (não cumulativo): confirme com a contabilidade."><input className="input" inputMode="decimal" value={String(d.pAliqPis ?? "0.65")} onChange={(e) => set("pAliqPis", e.target.value.replace(",", "."))} /></Campo>
++            <Campo rotulo="COFINS (%) informada na nota" dica="Padrão do Lucro Presumido: 3,00."><input className="input" inputMode="decimal" value={String(d.pAliqCofins ?? "3")} onChange={(e) => set("pAliqCofins", e.target.value.replace(",", "."))} /></Campo>
++          </>)}
++          {!pau && d.regime === "nao_optante" && (
++            <div className="sm:col-span-3 rounded-lg border border-brand-100 bg-brand-50/40 p-4 space-y-3">
++              <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={!!d.ibscbs?.ativo} onChange={(e) => setD((x) => ({ ...x, ibscbs: { ...(x.ibscbs || IBSCBS_VAZIO), ativo: e.target.checked } }))} /> Informar NBS e IBS/CBS na nota (como o portal nacional)</label>
++              {d.ibscbs?.ativo && (<>
++                <div className="grid sm:grid-cols-5 gap-3">
++                  {([["nbs", "NBS (9 dígitos)", 9], ["cst", "CST IBS/CBS (3)", 3], ["cClassTrib", "cClassTrib (6)", 6], ["cIndOp", "Indicador da operação (6)", 6], ["tpOper", "Tipo de operação (1–5)", 1]] as const).map(([k, r, n]) => (
++                    <Campo key={k} rotulo={r}><input className="input" inputMode="numeric" maxLength={n} value={String((d.ibscbs as any)?.[k] ?? "")} onChange={(e) => setD((x) => ({ ...x, ibscbs: { ...(x.ibscbs || IBSCBS_VAZIO), [k]: e.target.value.replace(/\D/g, "") } }))} /></Campo>
++                  ))}
++                </div>
++                <button type="button" className="btn-ghost text-sm" onClick={() => setD((x) => ({ ...x, ibscbs: { ...IBSCBS_IMOBILIARIA } }))}>Preencher para imobiliária/corretagem (10.05.01)</button>
++                <p className="text-xs text-ink-500">Valores do exemplo de nota do portal: NBS 110012100, CST 200, cClassTrib 200046, indicador 020301, tipo 1. Confirme com a contabilidade — dependem do serviço.</p>
++              </>)}
++            </div>
++          )}
+           {!pau && d.regime === "nao_optante" && (
+             <Campo rotulo="IRRF retido padrão (%) — tomador PJ" dica="Ex.: 1,5 (corretagem/comissões). Em branco ou 0 = sem retenção. Pode ser alterado a cada emissão. Confirme com o contador."><input className="input" inputMode="decimal" value={String(d.irrfPJ ?? "")} onChange={(e) => set("irrfPJ", e.target.value.replace(",", "."))} /></Campo>
+           )}
+diff --git a/src/lib/nfse/imovel.ts b/src/lib/nfse/imovel.ts
+new file mode 100644
+index 0000000..c6a586e
+--- /dev/null
++++ b/src/lib/nfse/imovel.ts
+@@ -0,0 +1,33 @@
++/** IBS/CBS (Reforma Tributária) e NBS no Emissor Nacional — configuração da empresa e imóvel da operação.
++ * Estrutura conferida com uma NFS-e autorizada pelo portal nacional (EmissorWeb 1.6.0, 03/12/2026): cServ/cNBS e, no fim da
++ * infDPS, o grupo IBSCBS (finNFSe, indFinal, cIndOp, tpOper, indDest, imovel, valores/trib/gIBSCBS CST + cClassTrib). */
++import { apenasDigitos, textoLivre } from "./util";
++import type { ConfigIbsCbs, ImovelNota } from "./types";
++
++/** Valores usados pelo portal para corretagem/intermediação de imóveis (item 10.05.01). Confirmar com a contabilidade. */
++export const IBSCBS_IMOBILIARIA: ConfigIbsCbs = { ativo: true, nbs: "110012100", cst: "200", cClassTrib: "200046", cIndOp: "020301", tpOper: "1" };
++export const IBSCBS_VAZIO: ConfigIbsCbs = { ativo: false, nbs: "", cst: "", cClassTrib: "", cIndOp: "", tpOper: "1" };
++
++export function normalizarConfigIbsCbs(raw: any): ConfigIbsCbs {
++  const dig = (v: unknown, n: number, nome: string) => { const d = apenasDigitos(v as string); if (d.length !== n) throw new Error(`${nome}: informe ${n} dígitos.`); return d; };
++  if (!raw || raw.ativo !== true) return { ...IBSCBS_VAZIO };
++  const tpOper = String(raw.tpOper || "1");
++  if (!/^[1-5]$/.test(tpOper)) throw new Error("Tipo de operação (tpOper) deve ser de 1 a 5.");
++  return { ativo: true, nbs: dig(raw.nbs, 9, "NBS"), cst: dig(raw.cst, 3, "CST do IBS/CBS"), cClassTrib: dig(raw.cClassTrib, 6, "Classificação tributária (cClassTrib)"), cIndOp: dig(raw.cIndOp, 6, "Indicador da operação (cIndOp)"), tpOper };
++}
++
++/** Imóvel da operação: CIB (8 caracteres) OU endereço (CEP, logradouro, número, bairro). Vazio = sem imóvel. */
++export function normalizarImovel(raw: any): ImovelNota | undefined {
++  if (!raw) return undefined;
++  const cib = String(raw.cib || "").trim().toUpperCase();
++  const cep = apenasDigitos(raw.cep), logradouro = textoLivre(raw.logradouro, 125), numero = textoLivre(raw.numero, 60), bairro = textoLivre(raw.bairro, 60), complemento = textoLivre(raw.complemento, 156);
++  const algumEndereco = !!(cep || logradouro || bairro);
++  if (!cib && !algumEndereco) return undefined;
++  if (cib) {
++    if (cib.length !== 8) throw new Error("O CIB (Cadastro Imobiliário Brasileiro) tem 8 caracteres.");
++    return { cib, cep: "", logradouro: "", numero: "", bairro: "" };
++  }
++  const faltas = [cep.length !== 8 && "CEP", !logradouro && "logradouro", !numero && "número", !bairro && "bairro"].filter(Boolean);
++  if (faltas.length) throw new Error(`Endereço do imóvel incompleto: informe ${faltas.join(", ")} (ou o CIB).`);
++  return { cep, logradouro, numero, bairro, ...(complemento ? { complemento } : {}) };
++}
+diff --git a/src/lib/nfse/layouts/dps-1.01.ts b/src/lib/nfse/layouts/dps-1.01.ts
+index 3f44132..bc5ce3f 100644
+--- a/src/lib/nfse/layouts/dps-1.01.ts
++++ b/src/lib/nfse/layouts/dps-1.01.ts
+@@ -12,7 +12,7 @@
+  */
+ import { apenasDigitos, dec2, esc, textoLivre } from "../util";
+ import { blocosDoRegime } from "../regimes";
+-import type { AtvEvento, Ambiente, Empresa, TomadorNota } from "../types";
++import type { AtvEvento, Ambiente, Empresa, ImovelNota, TomadorNota } from "../types";
+ 
+ export const NS_NFSE = "http://www.sped.fazenda.gov.br/nfse";
+ export const VERSAO_LEIAUTE = "1.01";
+@@ -44,6 +44,8 @@ export interface ParametrosDps {
+   /** IRRF retido em R$ (só não optantes do Simples). */
+   irrf?: number;
+   tomador: Partial<TomadorNota>;
++  /** Imóvel da operação (grupo IBSCBS/imovel; só com IBS/CBS ativo na empresa). */
++  imovel?: ImovelNota;
+   /** Grupo Atividade/Evento (serviços do item 12). */
+   atvEvento?: AtvEvento;
+   /** Campos que só os esquemas mais novos da Sefin aceitam (a produção restrita já exige; a produção pode ainda recusar). */
+@@ -97,10 +99,15 @@ export function montarDpsXml(p: ParametrosDps): string {
+   const im = apenasDigitos(e.inscricaoMunicipal);
+   const ev = p.atvEvento;
+   const evEnd = ev?.endereco;
++  const ib = e.ibscbs?.ativo ? e.ibscbs : undefined;
++  const im2 = p.imovel;
++  const imovelXml = !ib || !im2 ? "" : `<imovel>${im2.cib ? `<cCIB>${esc(im2.cib)}</cCIB>` : `<end><CEP>${im2.cep}</CEP><xLgr>${esc(im2.logradouro)}</xLgr><nro>${esc(im2.numero)}</nro>${im2.complemento ? `<xCpl>${esc(im2.complemento)}</xCpl>` : ""}<xBairro>${esc(im2.bairro)}</xBairro></end>`}</imovel>`;
++  // O grupo IBSCBS já carrega finNFSe e indDest (igual ao portal): nesse caso não se repetem no topo da DPS.
++  const ibscbsXml = ib ? `<IBSCBS><finNFSe>0</finNFSe><indFinal>0</indFinal><cIndOp>${ib.cIndOp}</cIndOp><tpOper>${ib.tpOper}</tpOper><indDest>0</indDest>${imovelXml}<valores><trib><gIBSCBS><CST>${ib.cst}</CST><cClassTrib>${ib.cClassTrib}</cClassTrib></gIBSCBS></trib></valores></IBSCBS>` : "";
+   const eventoXml = ev
+     ? `<atvEvento><xNome>${esc(textoLivre(ev.nome, 255))}</xNome><dtIni>${ev.dtIni}</dtIni><dtFim>${ev.dtFim}</dtFim>${ev.idAtvEvt ? `<idAtvEvt>${esc(ev.idAtvEvt)}</idAtvEvt>` : evEnd ? `<end><CEP>${evEnd.cep}</CEP><xLgr>${esc(evEnd.logradouro)}</xLgr><nro>${esc(evEnd.numero || "S/N")}</nro>${evEnd.complemento ? `<xCpl>${esc(evEnd.complemento)}</xCpl>` : ""}<xBairro>${esc(evEnd.bairro)}</xBairro></end>` : ""}</atvEvento>`
+     : "";
+-  return `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infDPS Id="${id}"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${p.dhEmi}</dhEmi><verAplic>${VER_APLIC}</verAplic><serie>${serie}</serie><nDPS>${p.nDPS}</nDPS><dCompet>${p.dCompet}</dCompet><tpEmit>1</tpEmit>${p.esquema?.finNFSe === false ? "" : "<finNFSe>0</finNFSe>"}<cLocEmi>${cLocEmi}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ>${p.incluirIM && im && im.length <= 15 ? `<IM>${im}</IM>` : ""}${regTrib}</prest>${toma}${p.esquema?.indDest === false ? "" : "<indDest>0</indDest>"}<serv><locPrest><cLocPrestacao>${apenasDigitos(p.cLocPrestacao || cLocEmi)}</cLocPrestacao></locPrest><cServ><cTribNac>${cTribNac}</cTribNac>${cTribMun ? `<cTribMun>${cTribMun}</cTribMun>` : ""}<xDescServ>${esc(descricao)}</xDescServ></cServ>${eventoXml}</serv><valores><vServPrest><vServ>${dec2(valor)}</vServ></vServPrest>${trib}</valores></infDPS></DPS>`;
++  return `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infDPS Id="${id}"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${p.dhEmi}</dhEmi><verAplic>${VER_APLIC}</verAplic><serie>${serie}</serie><nDPS>${p.nDPS}</nDPS><dCompet>${p.dCompet}</dCompet><tpEmit>1</tpEmit>${p.esquema?.finNFSe === false || ib ? "" : "<finNFSe>0</finNFSe>"}<cLocEmi>${cLocEmi}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ>${p.incluirIM && im && im.length <= 15 ? `<IM>${im}</IM>` : ""}${regTrib}</prest>${toma}${p.esquema?.indDest === false || ib ? "" : "<indDest>0</indDest>"}<serv><locPrest><cLocPrestacao>${apenasDigitos(p.cLocPrestacao || cLocEmi)}</cLocPrestacao></locPrest><cServ><cTribNac>${cTribNac}</cTribNac>${cTribMun ? `<cTribMun>${cTribMun}</cTribMun>` : ""}<xDescServ>${esc(descricao)}</xDescServ>${ib ? `<cNBS>${ib.nbs}</cNBS>` : ""}</cServ>${eventoXml}</serv><valores><vServPrest><vServ>${dec2(valor)}</vServ></vServPrest>${trib}</valores>${ibscbsXml}</infDPS></DPS>`;
+ }
+ 
+ /**
+diff --git a/src/lib/nfse/providers/nacional/index.ts b/src/lib/nfse/providers/nacional/index.ts
+index 8807c27..97e897a 100644
+--- a/src/lib/nfse/providers/nacional/index.ts
++++ b/src/lib/nfse/providers/nacional/index.ts
+@@ -52,7 +52,7 @@ export const provedorNacional: ProvedorNfse = {
+       incluirIM, cTribNac: entrada.cTribNac, cTribMun, discriminacao: entrada.discriminacao,
+       valor: entrada.valor, issRetido: entrada.issRetido, irrf: entrada.irrfValor, tomador: entrada.tomador,
+       // Evento: o local da prestação é o município do endereço do evento (E0398 exige que o CEP pertença a ele).
+-      atvEvento: entrada.atvEvento, cLocPrestacao: municipioDoEvento(entrada.atvEvento) || undefined,
++      imovel: entrada.imovel, atvEvento: entrada.atvEvento, cLocPrestacao: municipioDoEvento(entrada.atvEvento) || undefined,
+     });
+ 
+     let incluirIM = empresa.nfseEnviaIM === true;
+diff --git a/src/lib/nfse/regimes/nao-optante.ts b/src/lib/nfse/regimes/nao-optante.ts
+index ecdfb91..d18847c 100644
+--- a/src/lib/nfse/regimes/nao-optante.ts
++++ b/src/lib/nfse/regimes/nao-optante.ts
+@@ -8,21 +8,23 @@
+  *  - pAliq: PROIBIDO quando o município de incidência está "ATIVO" no Sistema Nacional (E0617)
+  *    e OBRIGATÓRIO quando não está (E0619). Por isso só é enviado se a empresa tiver
+  *    `aliquotaIss` preenchida; em branco, a Sefin aplica a alíquota parametrizada pelo município.
+- *  - regEspTrib = 0 (sem regime especial). IRRF retido (vRetIRRF) é informado em tribFed quando houver;
+- *    PIS/COFINS/CSLL seguem "não retidos" (tpRetPisCofins = 0) e CP não é informada.
++ *  - regEspTrib = 0 (sem regime especial). tribFed igual ao do portal: piscofins CST 01 com alíquotas (0,65/3,00) e
++ *    tpRetPisCofins = 0 (não retidos) + vRetIRRF quando houver IRRF retido. CSLL/CP não são informadas.
+  */
+ import { dec2 } from "../util";
+ import type { Empresa } from "../types";
+ import type { BlocosRegime } from "./simples-me-epp";
+ 
+-export function blocosNaoOptante(empresa: Pick<Empresa, "aliquotaIss" | "pTotTribFed" | "pTotTribEst" | "pTotTribMun">, issRetido: boolean, irrf = 0): BlocosRegime {
++export function blocosNaoOptante(empresa: Pick<Empresa, "aliquotaIss" | "pTotTribFed" | "pTotTribEst" | "pTotTribMun" | "pAliqPis" | "pAliqCofins">, issRetido: boolean, irrf = 0): BlocosRegime {
+   const aliq = empresa.aliquotaIss == null || Number(empresa.aliquotaIss) === 0 ? null : Number(empresa.aliquotaIss); // vazio/0 = não enviar
+   if (aliq !== null && !(aliq > 0 && aliq <= 5)) throw new Error("Alíquota do ISS inválida: use um valor entre 0,01 e 5,00 (%).");
+   const pc = (v: unknown, nome: string) => { const n = Number(v ?? 0); if (!(n >= 0 && n < 100)) throw new Error(`Percentual aproximado de tributos (${nome}) inválido.`); return dec2(n); };
++  // Como o portal nacional: PIS/COFINS "não retidos" (tpRet 0) com CST 01 e as alíquotas do regime; IRRF retido quando houver.
++  const tribFed = `<tribFed><piscofins><CST>01</CST><pAliqPis>${pc(empresa.pAliqPis ?? 0.65, "PIS")}</pAliqPis><pAliqCofins>${pc(empresa.pAliqCofins ?? 3, "COFINS")}</pAliqCofins><tpRetPisCofins>0</tpRetPisCofins></piscofins>${irrf > 0 ? `<vRetIRRF>${dec2(irrf)}</vRetIRRF>` : ""}</tribFed>`;
+   const totTrib = `<totTrib><pTotTrib><pTotTribFed>${pc(empresa.pTotTribFed, "federal")}</pTotTribFed><pTotTribEst>${pc(empresa.pTotTribEst, "estadual")}</pTotTribEst><pTotTribMun>${pc(empresa.pTotTribMun, "municipal")}</pTotTribMun></pTotTrib></totTrib>`;
+   return {
+     regTrib: `<regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib>`,
+-    trib: `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${issRetido ? 2 : 1}</tpRetISSQN>${aliq !== null ? `<pAliq>${dec2(aliq)}</pAliq>` : ""}</tribMun>${irrf > 0 ? `<tribFed><piscofins><CST>00</CST><tpRetPisCofins>0</tpRetPisCofins></piscofins><vRetIRRF>${dec2(irrf)}</vRetIRRF></tribFed>` : ""}${totTrib}</trib>`,
++    trib: `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${issRetido ? 2 : 1}</tpRetISSQN>${aliq !== null ? `<pAliq>${dec2(aliq)}</pAliq>` : ""}</tribMun>${tribFed}${totTrib}</trib>`,
+   };
+ }
+ 
+diff --git a/src/lib/nfse/types.ts b/src/lib/nfse/types.ts
+index c53601a..a69b23f 100644
+--- a/src/lib/nfse/types.ts
++++ b/src/lib/nfse/types.ts
+@@ -63,6 +63,9 @@ export interface Empresa {
+   codigoMunicipio: string; // IBGE do município emissor (por ora só São Paulo)
+   regime: RegimeId;
+   regApTribSN: number; // 1 = tudo apurado pelo Simples Nacional
++  ibscbs?: ConfigIbsCbs; // NBS + grupo IBS/CBS no DPS (como o portal nacional)
++  pAliqPis?: number; // não optante: alíquotas informadas no grupo piscofins (padrão 0,65 / 3,00 — Lucro Presumido)
++  pAliqCofins?: number;
+   pTotTribFed?: number; // % aproximado de tributos federais (não optantes, Lei 12.741)
+   pTotTribEst?: number;
+   pTotTribMun?: number;
+@@ -112,6 +115,11 @@ export interface ErroSefin {
+   complemento: string;
+ }
+ 
++/** IBS/CBS + NBS no Emissor Nacional (opcional por empresa). */
++export interface ConfigIbsCbs { ativo: boolean; nbs: string; cst: string; cClassTrib: string; cIndOp: string; tpOper: string }
++/** Imóvel da operação (grupo imovel do IBSCBS): CIB OU endereço. */
++export interface ImovelNota { cib?: string; cep: string; logradouro: string; numero: string; complemento?: string; bairro: string }
++
+ export interface EntradaEmissao {
+   chaveIdempotencia: string; // uuid gerado no navegador: o mesmo clique nunca emite duas notas
+   tomador: TomadorNota;
+@@ -122,6 +130,7 @@ export interface EntradaEmissao {
+   issRetido: boolean;
+   dCompet?: string; // AAAA-MM-DD (padrão: hoje)
+   atvEvento?: AtvEvento; // serviços do item 12 (eventos)
++  imovel?: ImovelNota; // grupo IBSCBS/imovel (empresas com IBS/CBS ativo)
+   irrfPerc?: number; // % de IRRF retido (só não optantes e tomador PJ); no Nacional vai em tribFed/vRetIRRF
+   irrfValor?: number; // calculado no servidor: valor × irrfPerc
+   /** Só para empresas da Nota Paulistana (no lugar de cTribNac/cTribMun). */
+diff --git a/src/server/emissao.ts b/src/server/emissao.ts
+index bceefb0..5c610bd 100644
+--- a/src/server/emissao.ts
++++ b/src/server/emissao.ts
+@@ -14,6 +14,7 @@ import { municipioPorIbge } from "@/lib/nfse/municipios";
+ import { servicoPorCodigo, restricaoServico } from "@/lib/nfse/servicos";
+ import { eventoObrigatorio, eventoPermitido, normalizarEvento } from "@/lib/nfse/evento";
+ import { apenasDigitos, textoLivre, validarCpfCnpj } from "@/lib/nfse/util";
++import { normalizarImovel } from "@/lib/nfse/imovel";
+ import { calcularIrrf } from "@/lib/nfse/providers/paulistana/retencao";
+ import type { Ambiente, EntradaEmissao, Empresa } from "@/lib/nfse/types";
+ 
+@@ -47,6 +48,8 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
+   if (eventoObrigatorio(serv) || (eventoPermitido(serv) && e.atvEvento)) {
+     try { atvEvento = normalizarEvento(e.atvEvento); } catch (err) { throw new ApiError(400, (err as Error).message); }
+   }
++  let imovel;
++  try { imovel = normalizarImovel(e.imovel); } catch (err) { throw new ApiError(400, (err as Error).message); }
+   const faltas = faltasEnderecoNacional(endereco);
+   if (faltas.length) throw new ApiError(400, `Endereço do tomador incompleto: informe ${faltas.join(", ")} (ou deixe o endereço em branco).`);
+   const irrfBruto = e.irrfPerc == null || (e.irrfPerc as unknown) === "" ? undefined : Number(String(e.irrfPerc).replace(",", "."));
+@@ -54,6 +57,7 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
+   if (irrfBruto && doc.length !== 14) throw new ApiError(400, "Retenção de IRRF só se aplica a tomador pessoa jurídica (CNPJ).");
+   return {
+     chaveIdempotencia: e.chaveIdempotencia,
++    ...(imovel ? { imovel } : {}),
+     ...(irrfBruto !== undefined ? { irrfPerc: Math.round(irrfBruto * 100) / 100 } : {}),
+     tomador: { cpfCnpj: doc, nome: textoLivre(e.tomador?.nome, 150), email: String(e.tomador?.email || "").trim().slice(0, 80), fone: apenasDigitos(e.tomador?.fone), ...(inscricaoMunicipal ? { inscricaoMunicipal } : {}), ...(endereco ? { endereco } : {}) },
+     cTribNac: serv.c, cTribMun: mun, discriminacao: disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true, dCompet, ...(atvEvento ? { atvEvento } : {}),
+@@ -107,7 +111,7 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
+       empresaId: p.empresaId, empresaCnpj: empresa.cnpj, empresaNome: empresa.razaoSocial, ambiente, status: "processando",
+       processandoDesde: FieldValue.serverTimestamp(),
+       tomador: entrada.tomador, servico: { cTribNac: entrada.cTribNac, cTribMun: entrada.cTribMun || "", descricao: servicoPorCodigo(entrada.cTribNac)?.d || "" },
+-      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido, irrfPerc: entrada.irrfPerc ?? 0, irrfValor: entrada.irrfValor ?? 0, atvEvento: entrada.atvEvento ?? null,
++      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido, irrfPerc: entrada.irrfPerc ?? 0, irrfValor: entrada.irrfValor ?? 0, imovel: entrada.imovel ?? null, atvEvento: entrada.atvEvento ?? null,
+       competencia: entrada.dCompet || null, criadoPor: n?.criadoPor || p.uid, ...(n ? {} : { criadoEm: FieldValue.serverTimestamp() }),
+     }, { merge: true });
+     return { reaproveitada, dpsExistente: reaproveitada ? n!.dps : null };
+diff --git a/src/server/empresas.ts b/src/server/empresas.ts
+index c1617ba..2eb90a6 100644
+--- a/src/server/empresas.ts
++++ b/src/server/empresas.ts
+@@ -2,6 +2,7 @@ import "server-only";
+ import { ApiError } from "./http";
+ import { apenasDigitos, textoLivre, validarCnpj } from "@/lib/nfse/util";
+ import { ibgeValido } from "@/lib/nfse/municipios";
++import { normalizarConfigIbsCbs } from "@/lib/nfse/imovel";
+ import { REGIMES } from "@/lib/nfse/regimes";
+ import { normalizarAliquotaIss } from "@/lib/nfse/regimes/nao-optante";
+ import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
+@@ -60,6 +61,15 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
+     if (![1, 2, 3].includes(v)) throw new ApiError(400, "Regime de apuração do Simples inválido.");
+     out.regApTribSN = v;
+   } else if (!parcial) out.regApTribSN = 1;
++  if (tem("ibscbs")) {
++    try { out.ibscbs = normalizarConfigIbsCbs(d.ibscbs); } catch (e: any) { throw new ApiError(400, e.message); }
++  }
++  for (const k of ["pAliqPis", "pAliqCofins"] as const) {
++    if (!tem(k)) continue;
++    const v = d[k] == null || d[k] === "" ? (k === "pAliqPis" ? 0.65 : 3) : Number(String(d[k]).replace(",", "."));
++    if (!Number.isFinite(v) || v < 0 || v > 20) throw new ApiError(400, "As alíquotas de PIS/COFINS devem ficar entre 0 e 20%.");
++    out[k] = Math.round(v * 100) / 100;
++  }
+   for (const k of ["pTotTribFed", "pTotTribEst", "pTotTribMun"] as const) {
+     if (!tem(k)) continue;
+     const v = d[k] == null || d[k] === "" ? 0 : Number(String(d[k]).replace(",", "."));
+diff --git a/tests/nao-optante.test.ts b/tests/nao-optante.test.ts
+index 3645002..8b12a56 100644
+--- a/tests/nao-optante.test.ts
++++ b/tests/nao-optante.test.ts
+@@ -17,7 +17,8 @@ test("não optante: opSimpNac 1, sem regApTribSN/pTotTribSN/pAliq, com pTotTrib"
+   assert.match(x, /<regTrib><opSimpNac>1<\/opSimpNac><regEspTrib>0<\/regEspTrib><\/regTrib>/);
+   assert.match(x, /<totTrib><pTotTrib><pTotTribFed>0\.00<\/pTotTribFed><pTotTribEst>0\.00<\/pTotTribEst><pTotTribMun>0\.00<\/pTotTribMun><\/pTotTrib><\/totTrib>/);
+   assert.ok(!/indTotTrib|pTotTribSN/.test(x));
+-  assert.ok(!/regApTribSN|pTotTribSN|pAliq/.test(x));
++  assert.ok(!/regApTribSN|pTotTribSN|<pAliq>/.test(x));
++  assert.match(x, /<tribFed><piscofins><CST>01<\/CST><pAliqPis>0\.65<\/pAliqPis><pAliqCofins>3\.00<\/pAliqCofins><tpRetPisCofins>0<\/tpRetPisCofins><\/piscofins><\/tribFed>/);
+ });
+ 
+ test("não optante com alíquota informada: pAliq logo após tpRetISSQN (e retido = 2)", () => {
+@@ -26,7 +27,7 @@ test("não optante com alíquota informada: pAliq logo após tpRetISSQN (e retid
+ });
+ 
+ test("alíquota 0/vazia = não envia; fora de 0,01–5 é recusada", () => {
+-  assert.ok(!montarDpsXml({ ...base, empresa: { ...LP, aliquotaIss: 0 } }).includes("pAliq"));
++  assert.ok(!montarDpsXml({ ...base, empresa: { ...LP, aliquotaIss: 0 } }).includes("<pAliq>"));
+   assert.throws(() => montarDpsXml({ ...base, empresa: { ...LP, aliquotaIss: 7 } }), /Alíquota do ISS inválida/);
+ });
+ 
+diff --git a/tests/nfse.test.ts b/tests/nfse.test.ts
+index 82065cf..1256f23 100644
+--- a/tests/nfse.test.ts
++++ b/tests/nfse.test.ts
+@@ -112,9 +112,9 @@ test("CPF/CNPJ e horário de São Paulo", () => {
+ test("não optante com IRRF retido: tribFed com vRetIRRF e PIS/COFINS/CSLL não retidos, na ordem do XSD", () => {
+   const emp = { ...EMPRESA, regime: "nao_optante" as const };
+   const sem = montarDpsXml({ ...params, empresa: emp, cTribNac: "100501", cTribMun: "", valor: 1125 });
+-  assert.ok(!sem.includes("tribFed") && !sem.includes("vRetIRRF"));
++  assert.ok(!sem.includes("vRetIRRF"));
+   const com = montarDpsXml({ ...params, empresa: emp, cTribNac: "100501", cTribMun: "", valor: 1125, irrf: 16.88, tomador: { cpfCnpj: "18092044000154", nome: "ENCORE EMPREENDIMENTOS IMOBILIARIOS LTDA" } });
+-  assert.match(com, /<\/tribMun><tribFed><piscofins><CST>00<\/CST><tpRetPisCofins>0<\/tpRetPisCofins><\/piscofins><vRetIRRF>16\.88<\/vRetIRRF><\/tribFed><totTrib><pTotTrib>/);
++  assert.match(com, /<\/tribMun><tribFed><piscofins><CST>01<\/CST><pAliqPis>0\.65<\/pAliqPis><pAliqCofins>3\.00<\/pAliqCofins><tpRetPisCofins>0<\/tpRetPisCofins><\/piscofins><vRetIRRF>16\.88<\/vRetIRRF><\/tribFed><totTrib><pTotTrib>/);
+   // Simples não leva IRRF
+   assert.ok(!montarDpsXml({ ...params, irrf: 16.88 }).includes("vRetIRRF"));
+ });
+@@ -127,3 +127,30 @@ test("municípios: Sinop cadastrado; qualquer IBGE válido cai no padrão nacion
+   assert.equal(municipioPorIbge("4106902").provedor, "nacional"); // Curitiba: sem cadastro próprio
+   assert.throws(() => municipioPorIbge("4106900"), /inválido/);
+ });
++
++test("Syara (não optante, imobiliária): DPS idêntica, do <serv> ao fim, à nota autorizada pelo portal nacional (03/12/2026)", () => {
++  const emp = { ...EMPRESA, cnpj: "27204412000108", codigoMunicipio: "5107909", regime: "nao_optante" as const, pTotTribFed: 11.33, pTotTribEst: 0, pTotTribMun: 4,
++    ibscbs: { ativo: true, nbs: "110012100", cst: "200", cClassTrib: "200046", cIndOp: "020301", tpOper: "1" } };
++  const x = montarDpsXml({
++    ambiente: "producao", dhEmi: "2026-12-03T17:09:03-03:00", dCompet: "2026-12-03", empresa: emp, nDPS: 4, serie: "70000", incluirIM: false,
++    cTribNac: "100501", cTribMun: "", discriminacao: "comissao referente a venda de uma casa", valor: 5000, issRetido: true, irrf: 75,
++    tomador: { cpfCnpj: "79119855000196", nome: "EXPAND EMPREENDIMENTOS IMOBILIARIOS LTDA" },
++    imovel: { cep: "78558782", logradouro: "PROJETADA H", numero: "4929", bairro: "JARDIM ORIENTE" },
++    esquema: { finNFSe: false, indDest: false },
++  });
++  const ref = '<serv><locPrest><cLocPrestacao>5107909</cLocPrestacao></locPrest><cServ><cTribNac>100501</cTribNac><xDescServ>comissao referente a venda de uma casa</xDescServ><cNBS>110012100</cNBS></cServ></serv><valores><vServPrest><vServ>5000.00</vServ></vServPrest><trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>2</tpRetISSQN></tribMun><tribFed><piscofins><CST>01</CST><pAliqPis>0.65</pAliqPis><pAliqCofins>3.00</pAliqCofins><tpRetPisCofins>0</tpRetPisCofins></piscofins><vRetIRRF>75.00</vRetIRRF></tribFed><totTrib><pTotTrib><pTotTribFed>11.33</pTotTribFed><pTotTribEst>0.00</pTotTribEst><pTotTribMun>4.00</pTotTribMun></pTotTrib></totTrib></trib></valores><IBSCBS><finNFSe>0</finNFSe><indFinal>0</indFinal><cIndOp>020301</cIndOp><tpOper>1</tpOper><indDest>0</indDest><imovel><end><CEP>78558782</CEP><xLgr>PROJETADA H</xLgr><nro>4929</nro><xBairro>JARDIM ORIENTE</xBairro></end></imovel><valores><trib><gIBSCBS><CST>200</CST><cClassTrib>200046</cClassTrib></gIBSCBS></trib></valores></IBSCBS></infDPS></DPS>';
++  assert.equal(x.slice(x.indexOf("<serv>")), ref);
++  // com CIB no lugar do endereço
++  assert.match(montarDpsXml({ ...{ ambiente: "producao" as const, dhEmi: "2026-12-03T17:09:03-03:00", dCompet: "2026-12-03", empresa: emp, nDPS: 4, incluirIM: false, cTribNac: "100501", cTribMun: "", discriminacao: "x", valor: 5000, issRetido: false, tomador: {}, imovel: { cib: "24881490", cep: "", logradouro: "", numero: "", bairro: "" } } }), /<imovel><cCIB>24881490<\/cCIB><\/imovel>/);
++});
++
++test("IBS/CBS: normalização da configuração e do imóvel", async () => {
++  const { normalizarConfigIbsCbs, normalizarImovel, IBSCBS_IMOBILIARIA } = await import("../src/lib/nfse/imovel");
++  assert.deepEqual(normalizarConfigIbsCbs(IBSCBS_IMOBILIARIA), IBSCBS_IMOBILIARIA);
++  assert.equal(normalizarConfigIbsCbs({ ativo: false, nbs: "x" }).ativo, false);
++  assert.throws(() => normalizarConfigIbsCbs({ ativo: true, nbs: "123", cst: "200", cClassTrib: "200046", cIndOp: "020301" }), /NBS/);
++  assert.equal(normalizarImovel({}), undefined);
++  assert.throws(() => normalizarImovel({ cep: "78558782" }), /logradouro/);
++  assert.throws(() => normalizarImovel({ cib: "123" }), /8 caracteres/);
++  assert.equal(normalizarImovel({ cib: "24881490" })!.cib, "24881490");
++});
+-- 
+2.43.0
+

@@ -8,21 +8,23 @@
  *  - pAliq: PROIBIDO quando o município de incidência está "ATIVO" no Sistema Nacional (E0617)
  *    e OBRIGATÓRIO quando não está (E0619). Por isso só é enviado se a empresa tiver
  *    `aliquotaIss` preenchida; em branco, a Sefin aplica a alíquota parametrizada pelo município.
- *  - regEspTrib = 0 (sem regime especial). IRRF retido (vRetIRRF) é informado em tribFed quando houver;
- *    PIS/COFINS/CSLL seguem "não retidos" (tpRetPisCofins = 0) e CP não é informada.
+ *  - regEspTrib = 0 (sem regime especial). tribFed igual ao do portal: piscofins CST 01 com alíquotas (0,65/3,00) e
+ *    tpRetPisCofins = 0 (não retidos) + vRetIRRF quando houver IRRF retido. CSLL/CP não são informadas.
  */
 import { dec2 } from "../util";
 import type { Empresa } from "../types";
 import type { BlocosRegime } from "./simples-me-epp";
 
-export function blocosNaoOptante(empresa: Pick<Empresa, "aliquotaIss" | "pTotTribFed" | "pTotTribEst" | "pTotTribMun">, issRetido: boolean, irrf = 0): BlocosRegime {
+export function blocosNaoOptante(empresa: Pick<Empresa, "aliquotaIss" | "pTotTribFed" | "pTotTribEst" | "pTotTribMun" | "pAliqPis" | "pAliqCofins">, issRetido: boolean, irrf = 0): BlocosRegime {
   const aliq = empresa.aliquotaIss == null || Number(empresa.aliquotaIss) === 0 ? null : Number(empresa.aliquotaIss); // vazio/0 = não enviar
   if (aliq !== null && !(aliq > 0 && aliq <= 5)) throw new Error("Alíquota do ISS inválida: use um valor entre 0,01 e 5,00 (%).");
   const pc = (v: unknown, nome: string) => { const n = Number(v ?? 0); if (!(n >= 0 && n < 100)) throw new Error(`Percentual aproximado de tributos (${nome}) inválido.`); return dec2(n); };
+  // Como o portal nacional: PIS/COFINS "não retidos" (tpRet 0) com CST 01 e as alíquotas do regime; IRRF retido quando houver.
+  const tribFed = `<tribFed><piscofins><CST>01</CST><pAliqPis>${pc(empresa.pAliqPis ?? 0.65, "PIS")}</pAliqPis><pAliqCofins>${pc(empresa.pAliqCofins ?? 3, "COFINS")}</pAliqCofins><tpRetPisCofins>0</tpRetPisCofins></piscofins>${irrf > 0 ? `<vRetIRRF>${dec2(irrf)}</vRetIRRF>` : ""}</tribFed>`;
   const totTrib = `<totTrib><pTotTrib><pTotTribFed>${pc(empresa.pTotTribFed, "federal")}</pTotTribFed><pTotTribEst>${pc(empresa.pTotTribEst, "estadual")}</pTotTribEst><pTotTribMun>${pc(empresa.pTotTribMun, "municipal")}</pTotTribMun></pTotTrib></totTrib>`;
   return {
     regTrib: `<regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib>`,
-    trib: `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${issRetido ? 2 : 1}</tpRetISSQN>${aliq !== null ? `<pAliq>${dec2(aliq)}</pAliq>` : ""}</tribMun>${irrf > 0 ? `<tribFed><piscofins><CST>00</CST><tpRetPisCofins>0</tpRetPisCofins></piscofins><vRetIRRF>${dec2(irrf)}</vRetIRRF></tribFed>` : ""}${totTrib}</trib>`,
+    trib: `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${issRetido ? 2 : 1}</tpRetISSQN>${aliq !== null ? `<pAliq>${dec2(aliq)}</pAliq>` : ""}</tribMun>${tribFed}${totTrib}</trib>`,
   };
 }
 

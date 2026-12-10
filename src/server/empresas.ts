@@ -2,6 +2,7 @@ import "server-only";
 import { ApiError } from "./http";
 import { apenasDigitos, textoLivre, validarCnpj } from "@/lib/nfse/util";
 import { ibgeValido } from "@/lib/nfse/municipios";
+import { normalizarConfigIbsCbs } from "@/lib/nfse/imovel";
 import { REGIMES } from "@/lib/nfse/regimes";
 import { normalizarAliquotaIss } from "@/lib/nfse/regimes/nao-optante";
 import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
@@ -60,6 +61,15 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
     if (![1, 2, 3].includes(v)) throw new ApiError(400, "Regime de apuração do Simples inválido.");
     out.regApTribSN = v;
   } else if (!parcial) out.regApTribSN = 1;
+  if (tem("ibscbs")) {
+    try { out.ibscbs = normalizarConfigIbsCbs(d.ibscbs); } catch (e: any) { throw new ApiError(400, e.message); }
+  }
+  for (const k of ["pAliqPis", "pAliqCofins"] as const) {
+    if (!tem(k)) continue;
+    const v = d[k] == null || d[k] === "" ? (k === "pAliqPis" ? 0.65 : 3) : Number(String(d[k]).replace(",", "."));
+    if (!Number.isFinite(v) || v < 0 || v > 20) throw new ApiError(400, "As alíquotas de PIS/COFINS devem ficar entre 0 e 20%.");
+    out[k] = Math.round(v * 100) / 100;
+  }
   for (const k of ["pTotTribFed", "pTotTribEst", "pTotTribMun"] as const) {
     if (!tem(k)) continue;
     const v = d[k] == null || d[k] === "" ? 0 : Number(String(d[k]).replace(",", "."));

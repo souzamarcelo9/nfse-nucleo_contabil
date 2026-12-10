@@ -7,6 +7,7 @@ import { mascaraCep, mascaraCpfCnpj } from "@/lib/formatos";
 import { SERVICOS, formatarCodigoServico } from "@/lib/nfse/servicos";
 import { AMBIENTES, type ConfigPaulistana, type Empresa } from "@/lib/nfse/types";
 import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
+import { IBSCBS_IMOBILIARIA, IBSCBS_VAZIO } from "@/lib/nfse/imovel";
 
 type Dados = Partial<Empresa> & { endereco?: NonNullable<Empresa["endereco"]> };
 
@@ -91,6 +92,24 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
               <Campo key={k} rotulo={r} dica="Informativo (Lei 12.741) exigido na nota do não optante. Peça os percentuais à contabilidade; 0 é aceito."><input className="input" inputMode="decimal" value={String((d as any)[k] ?? "")} onChange={(e) => set(k as any, e.target.value.replace(",", "."))} placeholder="0" /></Campo>
             ))}
           </>)}
+          {!pau && d.regime === "nao_optante" && (<>
+            <Campo rotulo="PIS (%) informado na nota" dica="Padrão do Lucro Presumido: 0,65. Lucro Real (não cumulativo): confirme com a contabilidade."><input className="input" inputMode="decimal" value={String(d.pAliqPis ?? "0.65")} onChange={(e) => set("pAliqPis", e.target.value.replace(",", "."))} /></Campo>
+            <Campo rotulo="COFINS (%) informada na nota" dica="Padrão do Lucro Presumido: 3,00."><input className="input" inputMode="decimal" value={String(d.pAliqCofins ?? "3")} onChange={(e) => set("pAliqCofins", e.target.value.replace(",", "."))} /></Campo>
+          </>)}
+          {!pau && d.regime === "nao_optante" && (
+            <div className="sm:col-span-3 rounded-lg border border-brand-100 bg-brand-50/40 p-4 space-y-3">
+              <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={!!d.ibscbs?.ativo} onChange={(e) => setD((x) => ({ ...x, ibscbs: { ...(x.ibscbs || IBSCBS_VAZIO), ativo: e.target.checked } }))} /> Informar NBS e IBS/CBS na nota (como o portal nacional)</label>
+              {d.ibscbs?.ativo && (<>
+                <div className="grid sm:grid-cols-5 gap-3">
+                  {([["nbs", "NBS (9 dígitos)", 9], ["cst", "CST IBS/CBS (3)", 3], ["cClassTrib", "cClassTrib (6)", 6], ["cIndOp", "Indicador da operação (6)", 6], ["tpOper", "Tipo de operação (1–5)", 1]] as const).map(([k, r, n]) => (
+                    <Campo key={k} rotulo={r}><input className="input" inputMode="numeric" maxLength={n} value={String((d.ibscbs as any)?.[k] ?? "")} onChange={(e) => setD((x) => ({ ...x, ibscbs: { ...(x.ibscbs || IBSCBS_VAZIO), [k]: e.target.value.replace(/\D/g, "") } }))} /></Campo>
+                  ))}
+                </div>
+                <button type="button" className="btn-ghost text-sm" onClick={() => setD((x) => ({ ...x, ibscbs: { ...IBSCBS_IMOBILIARIA } }))}>Preencher para imobiliária/corretagem (10.05.01)</button>
+                <p className="text-xs text-ink-500">Valores do exemplo de nota do portal: NBS 110012100, CST 200, cClassTrib 200046, indicador 020301, tipo 1. Confirme com a contabilidade — dependem do serviço.</p>
+              </>)}
+            </div>
+          )}
           {!pau && d.regime === "nao_optante" && (
             <Campo rotulo="IRRF retido padrão (%) — tomador PJ" dica="Ex.: 1,5 (corretagem/comissões). Em branco ou 0 = sem retenção. Pode ser alterado a cada emissão. Confirme com o contador."><input className="input" inputMode="decimal" value={String(d.irrfPJ ?? "")} onChange={(e) => set("irrfPJ", e.target.value.replace(",", "."))} /></Campo>
           )}
