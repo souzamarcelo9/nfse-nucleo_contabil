@@ -33,6 +33,7 @@ export function normalizarAliquotaIss(bruto: unknown): number {
   const t = String(bruto ?? "").replace(",", ".").trim();
   if (t === "") return 0;
   const v = Number(t);
+  if (v === 0) return 0; // 0 = em branco (é como o valor fica guardado quando o campo é limpo)
   if (!(v > 0 && v <= 5)) throw new Error("A alíquota do ISS deve ficar entre 0,01% e 5,00%, ou em branco para usar a do município.");
   return Math.round(v * 100) / 100;
 }

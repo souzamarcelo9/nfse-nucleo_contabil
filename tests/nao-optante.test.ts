@@ -41,5 +41,7 @@ test("Simples continua idêntico (opSimpNac 3, regApTribSN, pTotTribSN, sem indT
 test("alíquota do cadastro: vírgula, vazio e limites", () => {
   assert.equal(normalizarAliquotaIss("2,5"), 2.5);
   assert.equal(normalizarAliquotaIss(""), 0);
+  assert.equal(normalizarAliquotaIss("0"), 0);
+  assert.equal(normalizarAliquotaIss(0), 0);
   assert.throws(() => normalizarAliquotaIss("9"), /entre 0,01% e 5,00%/);
 });
