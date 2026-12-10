@@ -84,6 +84,11 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
       cClassTrib: dig(x.cClassTrib, 6, "O cClassTrib"), cIndOp: dig(x.cIndOp, 6, "O cIndOp"), retencaoPJ: ret, irrfPJ,
     };
   }
+  if (tem("irrfPJ")) {
+    const v = d.irrfPJ == null || d.irrfPJ === "" ? 0 : Number(String(d.irrfPJ).replace(",", "."));
+    if (!Number.isFinite(v) || v < 0 || v > 15) throw new ApiError(400, "O percentual de IRRF deve estar entre 0 e 15%.");
+    out.irrfPJ = Math.round(v * 100) / 100;
+  }
   if (tem("aliquotaIss")) {
     try { out.aliquotaIss = normalizarAliquotaIss(d.aliquotaIss); } catch (e: any) { throw new ApiError(400, e.message); }
   }

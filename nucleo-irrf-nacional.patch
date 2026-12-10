@@ -1,0 +1,302 @@
+From 6829e2963d855a084fb01a00efce219764bc1596 Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 14:24:03 -0300
+Subject: [PATCH] =?UTF-8?q?Emissor=20Nacional:=20IRRF=20retido=20(tribFed/?=
+ =?UTF-8?q?vRetIRRF)=20para=20n=C3=A3o=20optantes,=20com=20padr=C3=A3o=20p?=
+ =?UTF-8?q?or=20empresa?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BqZyPJR3EbiGCisiVCZtFq
+---
+ src/app/(app)/emitir/page.tsx            | 11 ++++++-----
+ src/app/(app)/notas/[id]/page.tsx        |  2 +-
+ src/components/EmpresaForm.tsx           |  3 +++
+ src/lib/nfse/layouts/dps-1.01.ts         |  4 +++-
+ src/lib/nfse/providers/nacional/index.ts |  2 +-
+ src/lib/nfse/regimes/index.ts            | 10 +++++-----
+ src/lib/nfse/regimes/nao-optante.ts      |  8 ++++----
+ src/lib/nfse/types.ts                    |  3 +++
+ src/server/emissao.ts                    | 12 +++++++++++-
+ src/server/empresas.ts                   |  5 +++++
+ tests/nfse.test.ts                       | 10 ++++++++++
+ 11 files changed, 52 insertions(+), 18 deletions(-)
+
+diff --git a/src/app/(app)/emitir/page.tsx b/src/app/(app)/emitir/page.tsx
+index 4c597ad..ef3ee0c 100644
+--- a/src/app/(app)/emitir/page.tsx
++++ b/src/app/(app)/emitir/page.tsx
+@@ -74,6 +74,7 @@ export default function Emitir() {
+         const sv = n.servico?.cTribNac ? servicoPorCodigo(n.servico.cTribNac) : undefined; if (sv) setServ(sv);
+         // E0314: o código municipal usado foi o motivo da rejeição — volta em branco (campo opcional) para a pessoa escolher o certo.
+         const errouMun = (n.erros || []).some((e: any) => e.codigo === "E0314");
++        setIrrfPerc(String(n.irrfPerc ?? ""));
+         setCTribMun(errouMun ? "" : n.servico?.cTribMun || "");
+         if (n.atvEvento) setEv({ ...EVENTO_VAZIO, ...n.atvEvento });
+       }
+@@ -111,7 +112,7 @@ export default function Emitir() {
+   const valorNum = Number(valor.replace(/\./g, "").replace(",", ".")) || 0;
+   // Retenção de PIS/COFINS/CSLL: só existe para tomador pessoa jurídica; o padrão da empresa vale para PJ.
+   const tipoRetEf = doc.length !== 14 ? "0" : tipoRet ?? empresa.paulistana?.retencaoPJ ?? "0";
+-  const irrfEf = doc.length !== 14 ? 0 : Number(String(irrfPerc ?? empresa.paulistana?.irrfPJ ?? 0).replace(",", ".")) || 0;
++  const irrfEf = doc.length !== 14 ? 0 : Number(String(irrfPerc ?? (empresa.emissor === "paulistana" ? empresa.paulistana?.irrfPJ : empresa.irrfPJ) ?? 0).replace(",", ".")) || 0;
+   const retVal = valorNum > 0 && TIPOS_RETENCAO[tipoRetEf] ? calcularRetencoes(valorNum, tipoRetEf) : { pis: 0, cofins: 0, csll: 0 };
+   const retTotal = Math.round((retVal.pis + retVal.cofins + retVal.csll) * 100) / 100;
+   const irrfValor = valorNum > 0 ? calcularIrrf(valorNum, irrfEf) : 0;
+@@ -158,7 +159,7 @@ export default function Emitir() {
+   async function emitir() {
+     setConfirmar(false); setBusy(true); setErro(""); setResultado(null);
+     try {
+-      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, irrfPerc: irrfEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
++      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, irrfPerc: irrfEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, irrfPerc: irrfEf, ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
+       setResultado(r);
+       if (reenvio && r.status === "autorizada") { // a tentativa rejeitada foi substituída: tira da lista
+         await api(`/api/e/${escritorioId}/notas/${reenvio.id}`, { metodo: "DELETE" }).catch(() => {});
+@@ -277,9 +278,9 @@ export default function Emitir() {
+               {retTotal > 0 && <p className="text-xs text-ink-500 mt-1">Calculado sobre o valor bruto (PIS 0,65% · COFINS 3% · CSLL 1%): R$ {String(retTotal.toFixed(2)).replace(".", ",")}. Na nota da Prefeitura o total sai num campo só ("Contribuições Sociais Retidas").</p>}
+             </Campo>
+           )}
+-          {ePau && (
++          {(ePau || empresa.regime === "nao_optante") && (
+             <Campo rotulo="IRRF retido (%)" dica={doc.length === 14 ? `Tomador pessoa jurídica. Ex.: 1,5 (= R$ ${String(calcularIrrf(valorNum || 0, 1.5).toFixed(2)).replace(".", ",")} neste valor). Deixe 0 se não houver retenção.` : "Sem retenção: o tomador não é pessoa jurídica (CNPJ)."}>
+-              <div className="flex items-center gap-2"><input className="input sm:max-w-[8rem]" inputMode="decimal" disabled={doc.length !== 14} value={irrfPerc ?? String(empresa.paulistana?.irrfPJ ?? "")} onChange={(e) => setIrrfPerc(e.target.value.replace(/[^\d.,]/g, ""))} placeholder="0" />
++              <div className="flex items-center gap-2"><input className="input sm:max-w-[8rem]" inputMode="decimal" disabled={doc.length !== 14} value={irrfPerc ?? String((ePau ? empresa.paulistana?.irrfPJ : empresa.irrfPJ) ?? "")} onChange={(e) => setIrrfPerc(e.target.value.replace(/[^\d.,]/g, ""))} placeholder="0" />
+                 {irrfValor > 0 && <span className="text-sm text-ink-700">= R$ {String(irrfValor.toFixed(2)).replace(".", ",")}</span>}</div>
+             </Campo>
+           )}
+@@ -295,7 +296,7 @@ export default function Emitir() {
+             <div className="sm:col-span-2"><dt className="label">Discriminação</dt><dd className="whitespace-pre-wrap">{disc}</dd></div>
+             <div><dt className="label">Valor</dt><dd className="text-lg font-bold text-brand-900">{formatarMoeda(valorNum)}</dd></div>
+             <div><dt className="label">Competência · ISS retido</dt><dd>{ePau ? "data da emissão" : dCompet.split("-").reverse().join("/")} · {issRetido ? "Sim" : "Não"}</dd></div>
+-            {ePau && <div className="sm:col-span-2"><dt className="label">Retenções federais</dt><dd>{TIPOS_RETENCAO[tipoRetEf]?.rotulo}{retTotal > 0 && <span className="text-ink-500"> · R$ {String(retTotal.toFixed(2)).replace(".", ",")}</span>}<br />{irrfValor > 0 ? <>IRRF {String(irrfEf).replace(".", ",")}% · R$ {String(irrfValor.toFixed(2)).replace(".", ",")}</> : <span className="text-ink-500">IRRF não retido</span>}</dd></div>}
++            {(ePau || empresa.regime === "nao_optante") && <div className="sm:col-span-2"><dt className="label">Retenções federais</dt><dd>{ePau ? TIPOS_RETENCAO[tipoRetEf]?.rotulo : "PIS/COFINS/CSLL não retidos"}{retTotal > 0 && <span className="text-ink-500"> · R$ {String(retTotal.toFixed(2)).replace(".", ",")}</span>}<br />{irrfValor > 0 ? <>IRRF {String(irrfEf).replace(".", ",")}% · R$ {String(irrfValor.toFixed(2)).replace(".", ",")}</> : <span className="text-ink-500">IRRF não retido</span>}</dd></div>}
+           </dl>
+           {AMBIENTES[empresa.ambiente].fiscal && <Alerta tom="aviso">Ambiente de PRODUÇÃO: esta nota terá validade fiscal.</Alerta>}
+         </>)}
+diff --git a/src/app/(app)/notas/[id]/page.tsx b/src/app/(app)/notas/[id]/page.tsx
+index b883d18..75db18f 100644
+--- a/src/app/(app)/notas/[id]/page.tsx
++++ b/src/app/(app)/notas/[id]/page.tsx
+@@ -49,7 +49,7 @@ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }
+       <div className="card p-5 grid sm:grid-cols-2 gap-x-6 gap-y-3 text-sm">
+         <div><p className="label">Tomador</p>{n.tomador?.nome || "Não identificado"} <span className="text-ink-500">{n.tomador?.cpfCnpj && mascaraCpfCnpj(n.tomador.cpfCnpj)}</span></div>
+         <div><p className="label">Valor</p><b className="text-brand-900 text-lg">{formatarMoeda(n.valor || 0)}</b>{n.issRetido && <span className="text-xs text-ink-500"> · ISS retido</span>}</div>
+-        <div className="sm:col-span-2"><p className="label">Serviço</p>{n.emissor === "paulistana" ? <>Código {n.servico?.codigoServico} da Prefeitura <span className="text-ink-500">· ISS {n.aliquotaIss}%{n.tipoRetencaoPisCofins && n.tipoRetencaoPisCofins !== "0" ? ` · retenção PIS/COFINS/CSLL tipo ${n.tipoRetencaoPisCofins}${n.retencoes ? ` (R$ ${(n.retencoes.pis + n.retencoes.cofins + n.retencoes.csll).toFixed(2).replace(".", ",")})` : ""}` : ""}{n.retencoes?.irrf > 0 ? ` · IRRF R$ ${n.retencoes.irrf.toFixed(2).replace(".", ",")}` : ""}</span></> : <>{n.servico?.cTribNac} — {n.servico?.descricao} <span className="text-ink-500">(compl. {n.servico?.cTribMun || "—"})</span></>}</div>
++        <div className="sm:col-span-2"><p className="label">Serviço</p>{n.emissor === "paulistana" ? <>Código {n.servico?.codigoServico} da Prefeitura <span className="text-ink-500">· ISS {n.aliquotaIss}%{n.tipoRetencaoPisCofins && n.tipoRetencaoPisCofins !== "0" ? ` · retenção PIS/COFINS/CSLL tipo ${n.tipoRetencaoPisCofins}${n.retencoes ? ` (R$ ${(n.retencoes.pis + n.retencoes.cofins + n.retencoes.csll).toFixed(2).replace(".", ",")})` : ""}` : ""}{n.retencoes?.irrf > 0 ? ` · IRRF R$ ${n.retencoes.irrf.toFixed(2).replace(".", ",")}` : ""}</span></> : <>{n.servico?.cTribNac} — {n.servico?.descricao} <span className="text-ink-500">(compl. {n.servico?.cTribMun || "—"})</span>{n.irrfValor > 0 && <span className="text-ink-500"> · IRRF retido R$ {n.irrfValor.toFixed(2).replace(".", ",")}</span>}</>}</div>
+         <div className="sm:col-span-2"><p className="label">Discriminação</p><p className="whitespace-pre-wrap">{n.discriminacao}</p></div>
+         {n.chaveAcesso && <div className="sm:col-span-2"><p className="label">Chave de acesso</p><p className="font-mono text-xs break-all">{n.chaveAcesso}</p></div>}
+         <div><p className="label">Ambiente</p>{n.ambiente === "producao" ? "Produção" : "Produção restrita (teste)"}</div>
+diff --git a/src/components/EmpresaForm.tsx b/src/components/EmpresaForm.tsx
+index 7ad7e62..dd3f1b6 100644
+--- a/src/components/EmpresaForm.tsx
++++ b/src/components/EmpresaForm.tsx
+@@ -80,6 +80,9 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
+           </>) : pau ? null : (
+             <Campo rotulo="Alíquota do ISS (%) — opcional" dica="Deixe em branco: em São Paulo a Sefin aplica a alíquota do município. Só preencha se der o erro E0619."><input className="input" inputMode="decimal" value={String(d.aliquotaIss || "")} onChange={(e) => set("aliquotaIss", e.target.value.replace(",", "."))} /></Campo>
+           )}
++          {!pau && d.regime === "nao_optante" && (
++            <Campo rotulo="IRRF retido padrão (%) — tomador PJ" dica="Ex.: 1,5 (corretagem/comissões). Em branco ou 0 = sem retenção. Pode ser alterado a cada emissão. Confirme com o contador."><input className="input" inputMode="decimal" value={String(d.irrfPJ ?? "")} onChange={(e) => set("irrfPJ", e.target.value.replace(",", "."))} /></Campo>
++          )}
+           {!pau && (<>
+           <Campo rotulo="Serviço padrão" dica={servPadrao ? `${formatarCodigoServico(servPadrao.c)} — ${servPadrao.d.slice(0, 70)}` : "Código nacional de 6 dígitos"}><input className="input" inputMode="numeric" maxLength={6} value={d.cTribNacPadrao || ""} onChange={(e) => set("cTribNacPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
+           <Campo rotulo="Código complementar municipal padrão (opcional)" dica="Opcional. Deixe em branco se não souber: na emissão o sistema lista os códigos do município e lembra o último aceito."><input className="input" inputMode="numeric" maxLength={3} value={d.cTribMunPadrao || ""} onChange={(e) => set("cTribMunPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
+diff --git a/src/lib/nfse/layouts/dps-1.01.ts b/src/lib/nfse/layouts/dps-1.01.ts
+index 602938f..3f44132 100644
+--- a/src/lib/nfse/layouts/dps-1.01.ts
++++ b/src/lib/nfse/layouts/dps-1.01.ts
+@@ -41,6 +41,8 @@ export interface ParametrosDps {
+   discriminacao: string;
+   valor: number;
+   issRetido: boolean;
++  /** IRRF retido em R$ (só não optantes do Simples). */
++  irrf?: number;
+   tomador: Partial<TomadorNota>;
+   /** Grupo Atividade/Evento (serviços do item 12). */
+   atvEvento?: AtvEvento;
+@@ -75,7 +77,7 @@ export function montarDpsXml(p: ParametrosDps): string {
+ 
+   const descricao = textoLivre(p.discriminacao, 1000);
+   if (!descricao) throw new Error("A discriminação do serviço é obrigatória.");
+-  const { regTrib, trib } = blocosDoRegime(e, p.issRetido);
++  const { regTrib, trib } = blocosDoRegime(e, p.issRetido, p.irrf ?? 0);
+ 
+   const tDoc = apenasDigitos(p.tomador.cpfCnpj);
+   const tNome = textoLivre(p.tomador.nome, 150);
+diff --git a/src/lib/nfse/providers/nacional/index.ts b/src/lib/nfse/providers/nacional/index.ts
+index 4b136c0..8807c27 100644
+--- a/src/lib/nfse/providers/nacional/index.ts
++++ b/src/lib/nfse/providers/nacional/index.ts
+@@ -50,7 +50,7 @@ export const provedorNacional: ProvedorNfse = {
+       esquema,
+       ambiente, dhEmi, dCompet: entrada.dCompet || data, empresa, nDPS: numero.nDPS, serie: numero.serie,
+       incluirIM, cTribNac: entrada.cTribNac, cTribMun, discriminacao: entrada.discriminacao,
+-      valor: entrada.valor, issRetido: entrada.issRetido, tomador: entrada.tomador,
++      valor: entrada.valor, issRetido: entrada.issRetido, irrf: entrada.irrfValor, tomador: entrada.tomador,
+       // Evento: o local da prestação é o município do endereço do evento (E0398 exige que o CEP pertença a ele).
+       atvEvento: entrada.atvEvento, cLocPrestacao: municipioDoEvento(entrada.atvEvento) || undefined,
+     });
+diff --git a/src/lib/nfse/regimes/index.ts b/src/lib/nfse/regimes/index.ts
+index 9206e27..5681ed9 100644
+--- a/src/lib/nfse/regimes/index.ts
++++ b/src/lib/nfse/regimes/index.ts
+@@ -2,21 +2,21 @@ import type { Empresa, RegimeId } from "../types";
+ import { blocosSimplesMeEpp, type BlocosRegime } from "./simples-me-epp";
+ import { blocosNaoOptante } from "./nao-optante";
+ 
+-type Construtor = (empresa: Empresa, issRetido: boolean) => BlocosRegime;
++type Construtor = (empresa: Empresa, issRetido: boolean, irrf: number) => BlocosRegime;
+ 
+ export const REGIMES: Record<RegimeId, { rotulo: string; construir: Construtor }> = {
+   simples_me_epp: {
+     rotulo: "Simples Nacional — ME/EPP",
+-    construir: (e, retido) => blocosSimplesMeEpp(e, retido),
++    construir: (e, retido) => blocosSimplesMeEpp(e, retido), // Simples: sem retenção de IRRF no DPS
+   },
+   nao_optante: {
+     rotulo: "Lucro Presumido / Lucro Real (não optante do Simples)",
+-    construir: (e, retido) => blocosNaoOptante(e, retido),
++    construir: (e, retido, irrf) => blocosNaoOptante(e, retido, irrf),
+   },
+ };
+ 
+-export function blocosDoRegime(empresa: Empresa, issRetido: boolean): BlocosRegime {
++export function blocosDoRegime(empresa: Empresa, issRetido: boolean, irrf = 0): BlocosRegime {
+   const r = REGIMES[empresa.regime];
+   if (!r) throw new Error(`Regime tributário "${empresa.regime}" ainda não é suportado.`);
+-  return r.construir(empresa, issRetido);
++  return r.construir(empresa, issRetido, irrf);
+ }
+diff --git a/src/lib/nfse/regimes/nao-optante.ts b/src/lib/nfse/regimes/nao-optante.ts
+index c52a7a0..1880669 100644
+--- a/src/lib/nfse/regimes/nao-optante.ts
++++ b/src/lib/nfse/regimes/nao-optante.ts
+@@ -8,19 +8,19 @@
+  *  - pAliq: PROIBIDO quando o município de incidência está "ATIVO" no Sistema Nacional (E0617)
+  *    e OBRIGATÓRIO quando não está (E0619). Por isso só é enviado se a empresa tiver
+  *    `aliquotaIss` preenchida; em branco, a Sefin aplica a alíquota parametrizada pelo município.
+- *  - regEspTrib = 0 (sem regime especial). Retenções federais (PIS/COFINS/CSLL/IRRF/CP) ainda não
+- *    são informadas — o valor líquido da nota considera só o ISS.
++ *  - regEspTrib = 0 (sem regime especial). IRRF retido (vRetIRRF) é informado em tribFed quando houver;
++ *    PIS/COFINS/CSLL seguem "não retidos" (tpRetPisCofins = 0) e CP não é informada.
+  */
+ import { dec2 } from "../util";
+ import type { Empresa } from "../types";
+ import type { BlocosRegime } from "./simples-me-epp";
+ 
+-export function blocosNaoOptante(empresa: Pick<Empresa, "aliquotaIss">, issRetido: boolean): BlocosRegime {
++export function blocosNaoOptante(empresa: Pick<Empresa, "aliquotaIss">, issRetido: boolean, irrf = 0): BlocosRegime {
+   const aliq = empresa.aliquotaIss == null || Number(empresa.aliquotaIss) === 0 ? null : Number(empresa.aliquotaIss); // vazio/0 = não enviar
+   if (aliq !== null && !(aliq > 0 && aliq <= 5)) throw new Error("Alíquota do ISS inválida: use um valor entre 0,01 e 5,00 (%).");
+   return {
+     regTrib: `<regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib>`,
+-    trib: `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${issRetido ? 2 : 1}</tpRetISSQN>${aliq !== null ? `<pAliq>${dec2(aliq)}</pAliq>` : ""}</tribMun><totTrib><indTotTrib>0</indTotTrib></totTrib></trib>`,
++    trib: `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${issRetido ? 2 : 1}</tpRetISSQN>${aliq !== null ? `<pAliq>${dec2(aliq)}</pAliq>` : ""}</tribMun>${irrf > 0 ? `<tribFed><piscofins><CST>00</CST><tpRetPisCofins>0</tpRetPisCofins></piscofins><vRetIRRF>${dec2(irrf)}</vRetIRRF></tribFed>` : ""}<totTrib><indTotTrib>0</indTotTrib></totTrib></trib>`,
+   };
+ }
+ 
+diff --git a/src/lib/nfse/types.ts b/src/lib/nfse/types.ts
+index a6cfe23..bf1b702 100644
+--- a/src/lib/nfse/types.ts
++++ b/src/lib/nfse/types.ts
+@@ -66,6 +66,7 @@ export interface Empresa {
+   pTotTribSN: number; // % aproximado de tributos (alíquota efetiva do Simples)
+   emissor?: EmissorId; // ausente = nacional
+   paulistana?: ConfigPaulistana;
++  irrfPJ?: number; // % de IRRF retido por padrão quando o tomador é PJ (não optantes; ex.: 1,5)
+   aliquotaIss?: number; // % do ISS — só para não optantes e só se o município não estiver ativo no Sistema Nacional (E0619)
+   ambiente: Ambiente;
+   serieDps?: string; // série da DPS (1–49999). Cada série tem numeração própria.
+@@ -118,6 +119,8 @@ export interface EntradaEmissao {
+   issRetido: boolean;
+   dCompet?: string; // AAAA-MM-DD (padrão: hoje)
+   atvEvento?: AtvEvento; // serviços do item 12 (eventos)
++  irrfPerc?: number; // % de IRRF retido (só não optantes e tomador PJ); no Nacional vai em tribFed/vRetIRRF
++  irrfValor?: number; // calculado no servidor: valor × irrfPerc
+   /** Só para empresas da Nota Paulistana (no lugar de cTribNac/cTribMun). */
+   paulistana?: {
+     codigoServico: string; aliquota: number; tipoRetencao: string; nbs: string; cClassTrib: string; cIndOp: string;
+diff --git a/src/server/emissao.ts b/src/server/emissao.ts
+index 7e5a90d..bceefb0 100644
+--- a/src/server/emissao.ts
++++ b/src/server/emissao.ts
+@@ -14,6 +14,7 @@ import { municipioPorIbge } from "@/lib/nfse/municipios";
+ import { servicoPorCodigo, restricaoServico } from "@/lib/nfse/servicos";
+ import { eventoObrigatorio, eventoPermitido, normalizarEvento } from "@/lib/nfse/evento";
+ import { apenasDigitos, textoLivre, validarCpfCnpj } from "@/lib/nfse/util";
++import { calcularIrrf } from "@/lib/nfse/providers/paulistana/retencao";
+ import type { Ambiente, EntradaEmissao, Empresa } from "@/lib/nfse/types";
+ 
+ const LIMITE_PROCESSANDO_MS = 90_000;
+@@ -48,8 +49,12 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
+   }
+   const faltas = faltasEnderecoNacional(endereco);
+   if (faltas.length) throw new ApiError(400, `Endereço do tomador incompleto: informe ${faltas.join(", ")} (ou deixe o endereço em branco).`);
++  const irrfBruto = e.irrfPerc == null || (e.irrfPerc as unknown) === "" ? undefined : Number(String(e.irrfPerc).replace(",", "."));
++  if (irrfBruto !== undefined && (!Number.isFinite(irrfBruto) || irrfBruto < 0 || irrfBruto > 15)) throw new ApiError(400, "O percentual de IRRF deve estar entre 0 e 15%.");
++  if (irrfBruto && doc.length !== 14) throw new ApiError(400, "Retenção de IRRF só se aplica a tomador pessoa jurídica (CNPJ).");
+   return {
+     chaveIdempotencia: e.chaveIdempotencia,
++    ...(irrfBruto !== undefined ? { irrfPerc: Math.round(irrfBruto * 100) / 100 } : {}),
+     tomador: { cpfCnpj: doc, nome: textoLivre(e.tomador?.nome, 150), email: String(e.tomador?.email || "").trim().slice(0, 80), fone: apenasDigitos(e.tomador?.fone), ...(inscricaoMunicipal ? { inscricaoMunicipal } : {}), ...(endereco ? { endereco } : {}) },
+     cTribNac: serv.c, cTribMun: mun, discriminacao: disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true, dCompet, ...(atvEvento ? { atvEvento } : {}),
+   };
+@@ -77,6 +82,11 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
+   if (empresa.certificado?.status !== "configurado") throw new ApiError(400, "Importe o certificado digital A1 da empresa antes de emitir.");
+   municipioPorIbge(empresa.codigoMunicipio);
+   const entrada = validarEntrada(p.entrada);
++  // IRRF: sem valor informado (API/importação), vale o padrão da empresa para tomador PJ. Só Lucro Presumido/Real.
++  const pj = apenasDigitos(entrada.tomador.cpfCnpj).length === 14;
++  entrada.irrfPerc = pj ? entrada.irrfPerc ?? empresa.irrfPJ ?? 0 : 0;
++  if (entrada.irrfPerc > 0 && empresa.regime !== "nao_optante") throw new ApiError(400, "A retenção de IRRF só é informada por empresas do Lucro Presumido/Real (não optantes do Simples).");
++  entrada.irrfValor = entrada.irrfPerc > 0 ? calcularIrrf(entrada.valor, entrada.irrfPerc) : 0;
+   const ambiente: Ambiente = empresa.ambiente === "producao" ? "producao" : "homologacao";
+   if (empresa.certificado?.validoAte && new Date(empresa.certificado.validoAte) < new Date()) throw new ApiError(400, "O certificado digital da empresa está vencido. Importe um novo.");
+ 
+@@ -97,7 +107,7 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
+       empresaId: p.empresaId, empresaCnpj: empresa.cnpj, empresaNome: empresa.razaoSocial, ambiente, status: "processando",
+       processandoDesde: FieldValue.serverTimestamp(),
+       tomador: entrada.tomador, servico: { cTribNac: entrada.cTribNac, cTribMun: entrada.cTribMun || "", descricao: servicoPorCodigo(entrada.cTribNac)?.d || "" },
+-      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido, atvEvento: entrada.atvEvento ?? null,
++      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido, irrfPerc: entrada.irrfPerc ?? 0, irrfValor: entrada.irrfValor ?? 0, atvEvento: entrada.atvEvento ?? null,
+       competencia: entrada.dCompet || null, criadoPor: n?.criadoPor || p.uid, ...(n ? {} : { criadoEm: FieldValue.serverTimestamp() }),
+     }, { merge: true });
+     return { reaproveitada, dpsExistente: reaproveitada ? n!.dps : null };
+diff --git a/src/server/empresas.ts b/src/server/empresas.ts
+index 6c12221..57b5f13 100644
+--- a/src/server/empresas.ts
++++ b/src/server/empresas.ts
+@@ -84,6 +84,11 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
+       cClassTrib: dig(x.cClassTrib, 6, "O cClassTrib"), cIndOp: dig(x.cIndOp, 6, "O cIndOp"), retencaoPJ: ret, irrfPJ,
+     };
+   }
++  if (tem("irrfPJ")) {
++    const v = d.irrfPJ == null || d.irrfPJ === "" ? 0 : Number(String(d.irrfPJ).replace(",", "."));
++    if (!Number.isFinite(v) || v < 0 || v > 15) throw new ApiError(400, "O percentual de IRRF deve estar entre 0 e 15%.");
++    out.irrfPJ = Math.round(v * 100) / 100;
++  }
+   if (tem("aliquotaIss")) {
+     try { out.aliquotaIss = normalizarAliquotaIss(d.aliquotaIss); } catch (e: any) { throw new ApiError(400, e.message); }
+   }
+diff --git a/tests/nfse.test.ts b/tests/nfse.test.ts
+index 4e96f5c..b78aba9 100644
+--- a/tests/nfse.test.ts
++++ b/tests/nfse.test.ts
+@@ -108,3 +108,13 @@ test("CPF/CNPJ e horário de São Paulo", () => {
+   assert.equal(dhEmi, "2026-11-18T03:04:00-03:00");
+   assert.equal(data, "2026-11-18");
+ });
++
++test("não optante com IRRF retido: tribFed com vRetIRRF e PIS/COFINS/CSLL não retidos, na ordem do XSD", () => {
++  const emp = { ...EMPRESA, regime: "nao_optante" as const };
++  const sem = montarDpsXml({ ...params, empresa: emp, cTribNac: "100501", cTribMun: "", valor: 1125 });
++  assert.ok(!sem.includes("tribFed") && !sem.includes("vRetIRRF"));
++  const com = montarDpsXml({ ...params, empresa: emp, cTribNac: "100501", cTribMun: "", valor: 1125, irrf: 16.88, tomador: { cpfCnpj: "18092044000154", nome: "ENCORE EMPREENDIMENTOS IMOBILIARIOS LTDA" } });
++  assert.match(com, /<\/tribMun><tribFed><piscofins><CST>00<\/CST><tpRetPisCofins>0<\/tpRetPisCofins><\/piscofins><vRetIRRF>16\.88<\/vRetIRRF><\/tribFed><totTrib><indTotTrib>0<\/indTotTrib><\/totTrib>/);
++  // Simples não leva IRRF
++  assert.ok(!montarDpsXml({ ...params, irrf: 16.88 }).includes("vRetIRRF"));
++});
+-- 
+2.43.0
+

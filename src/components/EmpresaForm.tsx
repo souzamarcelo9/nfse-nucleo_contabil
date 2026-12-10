@@ -80,6 +80,9 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
           </>) : pau ? null : (
             <Campo rotulo="Alíquota do ISS (%) — opcional" dica="Deixe em branco: em São Paulo a Sefin aplica a alíquota do município. Só preencha se der o erro E0619."><input className="input" inputMode="decimal" value={String(d.aliquotaIss || "")} onChange={(e) => set("aliquotaIss", e.target.value.replace(",", "."))} /></Campo>
           )}
+          {!pau && d.regime === "nao_optante" && (
+            <Campo rotulo="IRRF retido padrão (%) — tomador PJ" dica="Ex.: 1,5 (corretagem/comissões). Em branco ou 0 = sem retenção. Pode ser alterado a cada emissão. Confirme com o contador."><input className="input" inputMode="decimal" value={String(d.irrfPJ ?? "")} onChange={(e) => set("irrfPJ", e.target.value.replace(",", "."))} /></Campo>
+          )}
           {!pau && (<>
           <Campo rotulo="Serviço padrão" dica={servPadrao ? `${formatarCodigoServico(servPadrao.c)} — ${servPadrao.d.slice(0, 70)}` : "Código nacional de 6 dígitos"}><input className="input" inputMode="numeric" maxLength={6} value={d.cTribNacPadrao || ""} onChange={(e) => set("cTribNacPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>
           <Campo rotulo="Código complementar municipal padrão (opcional)" dica="Opcional. Deixe em branco se não souber: na emissão o sistema lista os códigos do município e lembra o último aceito."><input className="input" inputMode="numeric" maxLength={3} value={d.cTribMunPadrao || ""} onChange={(e) => set("cTribMunPadrao", e.target.value.replace(/\D/g, ""))} /></Campo>

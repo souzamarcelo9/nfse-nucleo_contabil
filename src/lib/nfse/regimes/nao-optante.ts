@@ -8,19 +8,19 @@
  *  - pAliq: PROIBIDO quando o município de incidência está "ATIVO" no Sistema Nacional (E0617)
  *    e OBRIGATÓRIO quando não está (E0619). Por isso só é enviado se a empresa tiver
  *    `aliquotaIss` preenchida; em branco, a Sefin aplica a alíquota parametrizada pelo município.
- *  - regEspTrib = 0 (sem regime especial). Retenções federais (PIS/COFINS/CSLL/IRRF/CP) ainda não
- *    são informadas — o valor líquido da nota considera só o ISS.
+ *  - regEspTrib = 0 (sem regime especial). IRRF retido (vRetIRRF) é informado em tribFed quando houver;
+ *    PIS/COFINS/CSLL seguem "não retidos" (tpRetPisCofins = 0) e CP não é informada.
  */
 import { dec2 } from "../util";
 import type { Empresa } from "../types";
 import type { BlocosRegime } from "./simples-me-epp";
 
-export function blocosNaoOptante(empresa: Pick<Empresa, "aliquotaIss">, issRetido: boolean): BlocosRegime {
+export function blocosNaoOptante(empresa: Pick<Empresa, "aliquotaIss">, issRetido: boolean, irrf = 0): BlocosRegime {
   const aliq = empresa.aliquotaIss == null || Number(empresa.aliquotaIss) === 0 ? null : Number(empresa.aliquotaIss); // vazio/0 = não enviar
   if (aliq !== null && !(aliq > 0 && aliq <= 5)) throw new Error("Alíquota do ISS inválida: use um valor entre 0,01 e 5,00 (%).");
   return {
     regTrib: `<regTrib><opSimpNac>1</opSimpNac><regEspTrib>0</regEspTrib></regTrib>`,
-    trib: `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${issRetido ? 2 : 1}</tpRetISSQN>${aliq !== null ? `<pAliq>${dec2(aliq)}</pAliq>` : ""}</tribMun><totTrib><indTotTrib>0</indTotTrib></totTrib></trib>`,
+    trib: `<trib><tribMun><tribISSQN>1</tribISSQN><tpRetISSQN>${issRetido ? 2 : 1}</tpRetISSQN>${aliq !== null ? `<pAliq>${dec2(aliq)}</pAliq>` : ""}</tribMun>${irrf > 0 ? `<tribFed><piscofins><CST>00</CST><tpRetPisCofins>0</tpRetPisCofins></piscofins><vRetIRRF>${dec2(irrf)}</vRetIRRF></tribFed>` : ""}<totTrib><indTotTrib>0</indTotTrib></totTrib></trib>`,
   };
 }
 

@@ -108,3 +108,13 @@ test("CPF/CNPJ e horário de São Paulo", () => {
   assert.equal(dhEmi, "2026-11-18T03:04:00-03:00");
   assert.equal(data, "2026-11-18");
 });
+
+test("não optante com IRRF retido: tribFed com vRetIRRF e PIS/COFINS/CSLL não retidos, na ordem do XSD", () => {
+  const emp = { ...EMPRESA, regime: "nao_optante" as const };
+  const sem = montarDpsXml({ ...params, empresa: emp, cTribNac: "100501", cTribMun: "", valor: 1125 });
+  assert.ok(!sem.includes("tribFed") && !sem.includes("vRetIRRF"));
+  const com = montarDpsXml({ ...params, empresa: emp, cTribNac: "100501", cTribMun: "", valor: 1125, irrf: 16.88, tomador: { cpfCnpj: "18092044000154", nome: "ENCORE EMPREENDIMENTOS IMOBILIARIOS LTDA" } });
+  assert.match(com, /<\/tribMun><tribFed><piscofins><CST>00<\/CST><tpRetPisCofins>0<\/tpRetPisCofins><\/piscofins><vRetIRRF>16\.88<\/vRetIRRF><\/tribFed><totTrib><indTotTrib>0<\/indTotTrib><\/totTrib>/);
+  // Simples não leva IRRF
+  assert.ok(!montarDpsXml({ ...params, irrf: 16.88 }).includes("vRetIRRF"));
+});

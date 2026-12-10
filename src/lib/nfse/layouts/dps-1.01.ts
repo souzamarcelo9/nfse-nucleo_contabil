@@ -41,6 +41,8 @@ export interface ParametrosDps {
   discriminacao: string;
   valor: number;
   issRetido: boolean;
+  /** IRRF retido em R$ (só não optantes do Simples). */
+  irrf?: number;
   tomador: Partial<TomadorNota>;
   /** Grupo Atividade/Evento (serviços do item 12). */
   atvEvento?: AtvEvento;
@@ -75,7 +77,7 @@ export function montarDpsXml(p: ParametrosDps): string {
 
   const descricao = textoLivre(p.discriminacao, 1000);
   if (!descricao) throw new Error("A discriminação do serviço é obrigatória.");
-  const { regTrib, trib } = blocosDoRegime(e, p.issRetido);
+  const { regTrib, trib } = blocosDoRegime(e, p.issRetido, p.irrf ?? 0);
 
   const tDoc = apenasDigitos(p.tomador.cpfCnpj);
   const tNome = textoLivre(p.tomador.nome, 150);

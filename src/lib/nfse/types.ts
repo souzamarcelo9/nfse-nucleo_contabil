@@ -66,6 +66,7 @@ export interface Empresa {
   pTotTribSN: number; // % aproximado de tributos (alíquota efetiva do Simples)
   emissor?: EmissorId; // ausente = nacional
   paulistana?: ConfigPaulistana;
+  irrfPJ?: number; // % de IRRF retido por padrão quando o tomador é PJ (não optantes; ex.: 1,5)
   aliquotaIss?: number; // % do ISS — só para não optantes e só se o município não estiver ativo no Sistema Nacional (E0619)
   ambiente: Ambiente;
   serieDps?: string; // série da DPS (1–49999). Cada série tem numeração própria.
@@ -118,6 +119,8 @@ export interface EntradaEmissao {
   issRetido: boolean;
   dCompet?: string; // AAAA-MM-DD (padrão: hoje)
   atvEvento?: AtvEvento; // serviços do item 12 (eventos)
+  irrfPerc?: number; // % de IRRF retido (só não optantes e tomador PJ); no Nacional vai em tribFed/vRetIRRF
+  irrfValor?: number; // calculado no servidor: valor × irrfPerc
   /** Só para empresas da Nota Paulistana (no lugar de cTribNac/cTribMun). */
   paulistana?: {
     codigoServico: string; aliquota: number; tipoRetencao: string; nbs: string; cClassTrib: string; cIndOp: string;

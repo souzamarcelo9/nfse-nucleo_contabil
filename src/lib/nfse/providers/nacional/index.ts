@@ -50,7 +50,7 @@ export const provedorNacional: ProvedorNfse = {
       esquema,
       ambiente, dhEmi, dCompet: entrada.dCompet || data, empresa, nDPS: numero.nDPS, serie: numero.serie,
       incluirIM, cTribNac: entrada.cTribNac, cTribMun, discriminacao: entrada.discriminacao,
-      valor: entrada.valor, issRetido: entrada.issRetido, tomador: entrada.tomador,
+      valor: entrada.valor, issRetido: entrada.issRetido, irrf: entrada.irrfValor, tomador: entrada.tomador,
       // Evento: o local da prestação é o município do endereço do evento (E0398 exige que o CEP pertença a ele).
       atvEvento: entrada.atvEvento, cLocPrestacao: municipioDoEvento(entrada.atvEvento) || undefined,
     });

@@ -14,6 +14,7 @@ import { municipioPorIbge } from "@/lib/nfse/municipios";
 import { servicoPorCodigo, restricaoServico } from "@/lib/nfse/servicos";
 import { eventoObrigatorio, eventoPermitido, normalizarEvento } from "@/lib/nfse/evento";
 import { apenasDigitos, textoLivre, validarCpfCnpj } from "@/lib/nfse/util";
+import { calcularIrrf } from "@/lib/nfse/providers/paulistana/retencao";
 import type { Ambiente, EntradaEmissao, Empresa } from "@/lib/nfse/types";
 
 const LIMITE_PROCESSANDO_MS = 90_000;
@@ -48,8 +49,12 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
   }
   const faltas = faltasEnderecoNacional(endereco);
   if (faltas.length) throw new ApiError(400, `Endereço do tomador incompleto: informe ${faltas.join(", ")} (ou deixe o endereço em branco).`);
+  const irrfBruto = e.irrfPerc == null || (e.irrfPerc as unknown) === "" ? undefined : Number(String(e.irrfPerc).replace(",", "."));
+  if (irrfBruto !== undefined && (!Number.isFinite(irrfBruto) || irrfBruto < 0 || irrfBruto > 15)) throw new ApiError(400, "O percentual de IRRF deve estar entre 0 e 15%.");
+  if (irrfBruto && doc.length !== 14) throw new ApiError(400, "Retenção de IRRF só se aplica a tomador pessoa jurídica (CNPJ).");
   return {
     chaveIdempotencia: e.chaveIdempotencia,
+    ...(irrfBruto !== undefined ? { irrfPerc: Math.round(irrfBruto * 100) / 100 } : {}),
     tomador: { cpfCnpj: doc, nome: textoLivre(e.tomador?.nome, 150), email: String(e.tomador?.email || "").trim().slice(0, 80), fone: apenasDigitos(e.tomador?.fone), ...(inscricaoMunicipal ? { inscricaoMunicipal } : {}), ...(endereco ? { endereco } : {}) },
     cTribNac: serv.c, cTribMun: mun, discriminacao: disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true, dCompet, ...(atvEvento ? { atvEvento } : {}),
   };
@@ -77,6 +82,11 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
   if (empresa.certificado?.status !== "configurado") throw new ApiError(400, "Importe o certificado digital A1 da empresa antes de emitir.");
   municipioPorIbge(empresa.codigoMunicipio);
   const entrada = validarEntrada(p.entrada);
+  // IRRF: sem valor informado (API/importação), vale o padrão da empresa para tomador PJ. Só Lucro Presumido/Real.
+  const pj = apenasDigitos(entrada.tomador.cpfCnpj).length === 14;
+  entrada.irrfPerc = pj ? entrada.irrfPerc ?? empresa.irrfPJ ?? 0 : 0;
+  if (entrada.irrfPerc > 0 && empresa.regime !== "nao_optante") throw new ApiError(400, "A retenção de IRRF só é informada por empresas do Lucro Presumido/Real (não optantes do Simples).");
+  entrada.irrfValor = entrada.irrfPerc > 0 ? calcularIrrf(entrada.valor, entrada.irrfPerc) : 0;
   const ambiente: Ambiente = empresa.ambiente === "producao" ? "producao" : "homologacao";
   if (empresa.certificado?.validoAte && new Date(empresa.certificado.validoAte) < new Date()) throw new ApiError(400, "O certificado digital da empresa está vencido. Importe um novo.");
 
@@ -97,7 +107,7 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
       empresaId: p.empresaId, empresaCnpj: empresa.cnpj, empresaNome: empresa.razaoSocial, ambiente, status: "processando",
       processandoDesde: FieldValue.serverTimestamp(),
       tomador: entrada.tomador, servico: { cTribNac: entrada.cTribNac, cTribMun: entrada.cTribMun || "", descricao: servicoPorCodigo(entrada.cTribNac)?.d || "" },
-      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido, atvEvento: entrada.atvEvento ?? null,
+      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido, irrfPerc: entrada.irrfPerc ?? 0, irrfValor: entrada.irrfValor ?? 0, atvEvento: entrada.atvEvento ?? null,
       competencia: entrada.dCompet || null, criadoPor: n?.criadoPor || p.uid, ...(n ? {} : { criadoEm: FieldValue.serverTimestamp() }),
     }, { merge: true });
     return { reaproveitada, dpsExistente: reaproveitada ? n!.dps : null };
