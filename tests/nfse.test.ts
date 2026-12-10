@@ -154,3 +154,11 @@ test("IBS/CBS: normalização da configuração e do imóvel", async () => {
   assert.throws(() => normalizarImovel({ cib: "123" }), /8 caracteres/);
   assert.equal(normalizarImovel({ cib: "24881490" })!.cib, "24881490");
 });
+
+test("IBS/CBS: indicador 02xxxx (imóvel) exige o grupo do imóvel", async () => {
+  const { exigeImovel } = await import("../src/lib/nfse/imovel");
+  assert.ok(exigeImovel({ ativo: true, cIndOp: "020301" }));
+  assert.ok(!exigeImovel({ ativo: true, cIndOp: "030101" }));
+  assert.ok(!exigeImovel({ ativo: false, cIndOp: "020301" }));
+  assert.ok(!exigeImovel(undefined));
+});

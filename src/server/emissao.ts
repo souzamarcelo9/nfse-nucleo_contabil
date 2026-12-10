@@ -14,7 +14,7 @@ import { municipioPorIbge } from "@/lib/nfse/municipios";
 import { servicoPorCodigo, restricaoServico } from "@/lib/nfse/servicos";
 import { eventoObrigatorio, eventoPermitido, normalizarEvento } from "@/lib/nfse/evento";
 import { apenasDigitos, textoLivre, validarCpfCnpj } from "@/lib/nfse/util";
-import { normalizarImovel } from "@/lib/nfse/imovel";
+import { exigeImovel, normalizarImovel } from "@/lib/nfse/imovel";
 import { calcularIrrf } from "@/lib/nfse/providers/paulistana/retencao";
 import type { Ambiente, EntradaEmissao, Empresa } from "@/lib/nfse/types";
 
@@ -88,6 +88,7 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
   const entrada = validarEntrada(p.entrada);
   // IRRF: sem valor informado (API/importação), vale o padrão da empresa para tomador PJ. Só Lucro Presumido/Real.
   const pj = apenasDigitos(entrada.tomador.cpfCnpj).length === 14;
+  if (exigeImovel(empresa.ibscbs) && !entrada.imovel) throw new ApiError(400, "Informe o imóvel da operação (CIB ou endereço): a Sefin exige o grupo do imóvel para este indicador de operação (E0932).");
   entrada.irrfPerc = pj ? entrada.irrfPerc ?? empresa.irrfPJ ?? 0 : 0;
   if (entrada.irrfPerc > 0 && empresa.regime !== "nao_optante") throw new ApiError(400, "A retenção de IRRF só é informada por empresas do Lucro Presumido/Real (não optantes do Simples).");
   entrada.irrfValor = entrada.irrfPerc > 0 ? calcularIrrf(entrada.valor, entrada.irrfPerc) : 0;

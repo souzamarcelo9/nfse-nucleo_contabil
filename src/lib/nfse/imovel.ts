@@ -16,6 +16,9 @@ export function normalizarConfigIbsCbs(raw: any): ConfigIbsCbs {
   return { ativo: true, nbs: dig(raw.nbs, 9, "NBS"), cst: dig(raw.cst, 3, "CST do IBS/CBS"), cClassTrib: dig(raw.cClassTrib, 6, "Classificação tributária (cClassTrib)"), cIndOp: dig(raw.cIndOp, 6, "Indicador da operação (cIndOp)"), tpOper };
 }
 
+/** Indicadores de operação ligados a imóvel (grupo 02 da tabela IndOp, Anexo C): a Sefin exige o grupo imovel (E0932). */
+export const exigeImovel = (cfg?: Pick<ConfigIbsCbs, "ativo" | "cIndOp">): boolean => !!cfg?.ativo && /^02/.test(cfg.cIndOp || "");
+
 /** Imóvel da operação: CIB (8 caracteres) OU endereço (CEP, logradouro, número, bairro). Vazio = sem imóvel. */
 export function normalizarImovel(raw: any): ImovelNota | undefined {
   if (!raw) return undefined;

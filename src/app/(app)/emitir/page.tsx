@@ -21,7 +21,7 @@ import { EventoCampos } from "@/components/EventoCampos";
 import { EVENTO_VAZIO, eventoObrigatorio, normalizarEvento } from "@/lib/nfse/evento";
 import { ENDERECO_VAZIO, faltasEnderecoNacional, normalizarEndereco } from "@/lib/nfse/tomador";
 import type { AtvEvento, EnderecoTomador } from "@/lib/nfse/types";
-import { normalizarImovel } from "@/lib/nfse/imovel";
+import { exigeImovel, normalizarImovel } from "@/lib/nfse/imovel";
 
 const PASSOS = ["Pessoas", "Serviço", "Valores", "Revisão"];
 const novoId = () => (crypto.randomUUID?.() || `${Date.now()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").padEnd(24, "0");
@@ -132,6 +132,10 @@ export default function Emitir() {
       if (ePau) return pauOk ? "" : "Informe o código do serviço (5 dígitos), a alíquota do ISS (0,01 a 5%), o NBS (9), o cClassTrib (6) e o cIndOp (6).";
       if (!serv) return "Escolha o serviço.";
       if (eventoObrigatorio(serv)) { try { normalizarEvento(ev); } catch (e: any) { return e.message; } }
+      if (exigeImovel(empresa?.ibscbs)) {
+        try { if (!normalizarImovel({ cib: imCib, cep: imEnd.cep, logradouro: imEnd.logradouro, numero: imEnd.numero, complemento: imEnd.complemento, bairro: imEnd.bairro })) return "Informe o imóvel da operação (CIB ou endereço): o portal nacional exige para este tipo de operação."; }
+        catch (e: any) { return e.message; }
+      }
       return "";
     },
     () => (valorNum > 0 && disc.trim() && (ePau || mun === "" || /^\d{3}$/.test(mun)) ? "" : ePau ? "Informe o valor e a discriminação." : "Informe valor e discriminação. O código complementar, se usado, tem 3 dígitos."),
@@ -277,7 +281,7 @@ export default function Emitir() {
           {!ePau && empresa.ibscbs?.ativo && (
             <div className="rounded-lg border border-brand-100 bg-brand-50/40 p-4 space-y-3">
               <div>
-                <p className="font-medium text-sm">Imóvel da operação (IBS/CBS)</p>
+                <p className="font-medium text-sm">Imóvel da operação (IBS/CBS){exigeImovel(empresa.ibscbs) && <span className="text-red-700"> *</span>}</p>
                 <p className="text-xs text-ink-500">O portal nacional pede o imóvel nas operações imobiliárias. Informe o CIB ou o endereço do imóvel.</p>
               </div>
               <Campo rotulo="CIB — Cadastro Imobiliário Brasileiro (8 caracteres, opcional)"><input className="input sm:max-w-xs" maxLength={8} value={imCib} onChange={(e) => setImCib(e.target.value.toUpperCase())} /></Campo>

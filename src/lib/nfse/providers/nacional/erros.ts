@@ -52,6 +52,7 @@ export const DICAS_ERROS: Record<string, string> = {
   E0120: "O município não exige inscrição municipal para este contribuinte no Sistema Nacional — o sistema reenvia sem ela automaticamente.",
   E0617: "Este município está ativo no Sistema Nacional e define a alíquota do ISS sozinho: deixe o campo \"Alíquota do ISS\" em branco no cadastro da empresa.",
   E0619: "Para este prestador o município não define a alíquota: informe a alíquota do ISS (%) no cadastro da empresa (confirme com o contador).",
+  E0932: "A Sefin exige o grupo do imóvel para este indicador de operação. Informe o CIB ou o endereço do imóvel na emissão.",
   E0713: "Para empresa não optante do Simples não se informa o indicador nem o percentual do Simples no total de tributos; o sistema envia os percentuais federal/estadual/municipal do cadastro da empresa. Se aparecer de novo, confira se o regime da empresa está correto.",
   E0116: "O município exige a inscrição municipal do prestador. Preencha-a no cadastro da empresa.",
   E0822: "O cancelamento está fora do prazo permitido pelo município.",
