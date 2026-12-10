@@ -118,3 +118,12 @@ test("não optante com IRRF retido: tribFed com vRetIRRF e PIS/COFINS/CSLL não 
   // Simples não leva IRRF
   assert.ok(!montarDpsXml({ ...params, irrf: 16.88 }).includes("vRetIRRF"));
 });
+
+test("municípios: Sinop cadastrado; qualquer IBGE válido cai no padrão nacional; IBGE inválido é recusado", async () => {
+  const { municipioPorIbge, ibgeValido } = await import("../src/lib/nfse/municipios");
+  assert.equal(municipioPorIbge("5107909").nome, "Sinop");
+  assert.ok(ibgeValido("3550308") && ibgeValido("5107909") && ibgeValido("3304557") && ibgeValido("4106902"));
+  assert.ok(!ibgeValido("5107900") && !ibgeValido("123") && !ibgeValido("9999999"));
+  assert.equal(municipioPorIbge("4106902").provedor, "nacional"); // Curitiba: sem cadastro próprio
+  assert.throws(() => municipioPorIbge("4106900"), /inválido/);
+});

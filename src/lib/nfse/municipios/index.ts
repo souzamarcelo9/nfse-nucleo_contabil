@@ -34,14 +34,34 @@ const SAO_PAULO: MunicipioConfig = {
   observacoes: "Código complementar municipal opcional; use a lista de códigos do município quando o serviço exigir.",
 };
 
+const SINOP: MunicipioConfig = {
+  ibge: "5107909", nome: "Sinop", uf: "MT", provedor: "nacional", layout: "1.01",
+  cTribMunObrigatorio: false, sugerirCTribMun: () => "",
+  observacoes: "Padrão nacional (ADN). Código complementar municipal opcional.",
+};
+
 export const MUNICIPIOS: Record<string, MunicipioConfig> = {
   [SAO_PAULO.ibge]: SAO_PAULO,
+  [SINOP.ibge]: SINOP,
 };
+
+/** Dígito verificador do código IBGE de município (7 dígitos): pesos 1,2,1,2,1,2 nos 6 primeiros. */
+export function ibgeValido(ibge: string): boolean {
+  if (!/^\d{7}$/.test(ibge)) return false;
+  const uf = Number(ibge.slice(0, 2));
+  if (uf < 11 || uf > 53) return false;
+  let soma = 0;
+  for (let i = 0; i < 6; i++) { const p = Number(ibge[i]) * (i % 2 === 0 ? 1 : 2); soma += p > 9 ? p - 9 : p; }
+  return (10 - (soma % 10)) % 10 === Number(ibge[6]);
+}
 
 export const MUNICIPIO_PADRAO = SAO_PAULO.ibge;
 
 export function municipioPorIbge(ibge: string): MunicipioConfig {
   const m = MUNICIPIOS[ibge];
-  if (!m) throw new Error(`Município ${ibge} ainda não é atendido por este sistema.`);
-  return m;
+  if (m) return m;
+  // Qualquer município aderente ao padrão nacional (ADN) emite pelo mesmo provedor; a Sefin recusa se ele não for conveniado.
+  if (!ibgeValido(ibge)) throw new Error(`Código IBGE de município inválido: ${ibge}.`);
+  return { ibge, nome: `IBGE ${ibge}`, uf: "", provedor: "nacional", layout: "1.01", cTribMunObrigatorio: false, sugerirCTribMun: () => "",
+    observacoes: "Município do padrão nacional sem particularidades cadastradas." };
 }

@@ -13,6 +13,7 @@ type Dados = Partial<Empresa> & { endereco?: NonNullable<Empresa["endereco"]> };
 export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; inicial?: Empresa; onSalvo: (empresaId: string) => void }) {
   const edicao = !!inicial;
   const [proxN, setProxN] = useState("");
+  const [outroMun, setOutroMun] = useState(() => !!inicial?.codigoMunicipio && !["3550308", "5107909"].includes(inicial.codigoMunicipio));
   const [d, setD] = useState<Dados>(inicial || { codigoMunicipio: "3550308", regime: "simples_me_epp", regApTribSN: 1, pTotTribSN: 6, ambiente: "homologacao", cTribNacPadrao: "040101", cTribMunPadrao: "", endereco: {} });
   const [erro, setErro] = useState(""); const [ok, setOk] = useState(""); const [busy, setBusy] = useState(false); const [buscando, setBuscando] = useState(false);
   const set = (k: keyof Empresa, v: any) => setD((x) => ({ ...x, [k]: v }));
@@ -67,7 +68,12 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
       <section className="card p-5 space-y-4">
         <h2 className="font-semibold text-brand-900">Configuração fiscal</h2>
         <div className="grid sm:grid-cols-3 gap-4">
-          <Campo rotulo="Município emissor"><select className="input" value={d.codigoMunicipio} onChange={(e) => set("codigoMunicipio", e.target.value)}><option value="3550308">São Paulo/SP</option></select></Campo>
+          <Campo rotulo="Município emissor" dica={outroMun ? "Código IBGE de 7 dígitos do município do prestador (ex.: Sinop/MT = 5107909). O município precisa aderir ao padrão nacional da NFS-e." : undefined}>
+            <select className="input" value={outroMun ? "outro" : d.codigoMunicipio} onChange={(e) => { if (e.target.value === "outro") { setOutroMun(true); set("codigoMunicipio", ""); } else { setOutroMun(false); set("codigoMunicipio", e.target.value); } }}>
+              <option value="3550308">São Paulo/SP</option><option value="5107909">Sinop/MT</option><option value="outro">Outro município (informar código IBGE)…</option>
+            </select>
+            {outroMun && <input className="input mt-2" inputMode="numeric" maxLength={7} placeholder="Código IBGE (7 dígitos)" value={d.codigoMunicipio || ""} onChange={(e) => set("codigoMunicipio", e.target.value.replace(/\D/g, ""))} />}
+          </Campo>
           <Campo rotulo="Regime tributário"><select className="input" value={d.regime} onChange={(e) => setD((x) => ({ ...x, regime: e.target.value as any, ...(e.target.value === "simples_me_epp" ? { emissor: "nacional" as const } : {}) }))}><option value="simples_me_epp">Simples Nacional — ME/EPP</option><option value="nao_optante">Lucro Presumido / Lucro Real</option></select></Campo>
           {d.regime === "nao_optante" && (
             <Campo rotulo="Emissor da NFS-e" dica="Em São Paulo, Lucro Presumido/Real segue na Nota Paulistana. Use o Emissor Nacional só se a empresa já emite por ele.">

@@ -1,0 +1,128 @@
+From dad9ff48a74786d0938a988805f80b4f2d159f2e Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 16:58:41 -0300
+Subject: [PATCH] =?UTF-8?q?Munic=C3=ADpio=20emissor:=20Sinop/MT=20e=20qual?=
+ =?UTF-8?q?quer=20munic=C3=ADpio=20do=20padr=C3=A3o=20nacional=20(c=C3=B3d?=
+ =?UTF-8?q?igo=20IBGE=20validado)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BqZyPJR3EbiGCisiVCZtFq
+---
+ src/components/EmpresaForm.tsx   |  8 +++++++-
+ src/lib/nfse/municipios/index.ts | 24 ++++++++++++++++++++++--
+ src/server/empresas.ts           |  4 ++--
+ tests/nfse.test.ts               |  9 +++++++++
+ 4 files changed, 40 insertions(+), 5 deletions(-)
+
+diff --git a/src/components/EmpresaForm.tsx b/src/components/EmpresaForm.tsx
+index dd3f1b6..c312013 100644
+--- a/src/components/EmpresaForm.tsx
++++ b/src/components/EmpresaForm.tsx
+@@ -13,6 +13,7 @@ type Dados = Partial<Empresa> & { endereco?: NonNullable<Empresa["endereco"]> };
+ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; inicial?: Empresa; onSalvo: (empresaId: string) => void }) {
+   const edicao = !!inicial;
+   const [proxN, setProxN] = useState("");
++  const [outroMun, setOutroMun] = useState(() => !!inicial?.codigoMunicipio && !["3550308", "5107909"].includes(inicial.codigoMunicipio));
+   const [d, setD] = useState<Dados>(inicial || { codigoMunicipio: "3550308", regime: "simples_me_epp", regApTribSN: 1, pTotTribSN: 6, ambiente: "homologacao", cTribNacPadrao: "040101", cTribMunPadrao: "", endereco: {} });
+   const [erro, setErro] = useState(""); const [ok, setOk] = useState(""); const [busy, setBusy] = useState(false); const [buscando, setBuscando] = useState(false);
+   const set = (k: keyof Empresa, v: any) => setD((x) => ({ ...x, [k]: v }));
+@@ -67,7 +68,12 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
+       <section className="card p-5 space-y-4">
+         <h2 className="font-semibold text-brand-900">Configuração fiscal</h2>
+         <div className="grid sm:grid-cols-3 gap-4">
+-          <Campo rotulo="Município emissor"><select className="input" value={d.codigoMunicipio} onChange={(e) => set("codigoMunicipio", e.target.value)}><option value="3550308">São Paulo/SP</option></select></Campo>
++          <Campo rotulo="Município emissor" dica={outroMun ? "Código IBGE de 7 dígitos do município do prestador (ex.: Sinop/MT = 5107909). O município precisa aderir ao padrão nacional da NFS-e." : undefined}>
++            <select className="input" value={outroMun ? "outro" : d.codigoMunicipio} onChange={(e) => { if (e.target.value === "outro") { setOutroMun(true); set("codigoMunicipio", ""); } else { setOutroMun(false); set("codigoMunicipio", e.target.value); } }}>
++              <option value="3550308">São Paulo/SP</option><option value="5107909">Sinop/MT</option><option value="outro">Outro município (informar código IBGE)…</option>
++            </select>
++            {outroMun && <input className="input mt-2" inputMode="numeric" maxLength={7} placeholder="Código IBGE (7 dígitos)" value={d.codigoMunicipio || ""} onChange={(e) => set("codigoMunicipio", e.target.value.replace(/\D/g, ""))} />}
++          </Campo>
+           <Campo rotulo="Regime tributário"><select className="input" value={d.regime} onChange={(e) => setD((x) => ({ ...x, regime: e.target.value as any, ...(e.target.value === "simples_me_epp" ? { emissor: "nacional" as const } : {}) }))}><option value="simples_me_epp">Simples Nacional — ME/EPP</option><option value="nao_optante">Lucro Presumido / Lucro Real</option></select></Campo>
+           {d.regime === "nao_optante" && (
+             <Campo rotulo="Emissor da NFS-e" dica="Em São Paulo, Lucro Presumido/Real segue na Nota Paulistana. Use o Emissor Nacional só se a empresa já emite por ele.">
+diff --git a/src/lib/nfse/municipios/index.ts b/src/lib/nfse/municipios/index.ts
+index 15e2a79..6a95313 100644
+--- a/src/lib/nfse/municipios/index.ts
++++ b/src/lib/nfse/municipios/index.ts
+@@ -34,14 +34,34 @@ const SAO_PAULO: MunicipioConfig = {
+   observacoes: "Código complementar municipal opcional; use a lista de códigos do município quando o serviço exigir.",
+ };
+ 
++const SINOP: MunicipioConfig = {
++  ibge: "5107909", nome: "Sinop", uf: "MT", provedor: "nacional", layout: "1.01",
++  cTribMunObrigatorio: false, sugerirCTribMun: () => "",
++  observacoes: "Padrão nacional (ADN). Código complementar municipal opcional.",
++};
++
+ export const MUNICIPIOS: Record<string, MunicipioConfig> = {
+   [SAO_PAULO.ibge]: SAO_PAULO,
++  [SINOP.ibge]: SINOP,
+ };
+ 
++/** Dígito verificador do código IBGE de município (7 dígitos): pesos 1,2,1,2,1,2 nos 6 primeiros. */
++export function ibgeValido(ibge: string): boolean {
++  if (!/^\d{7}$/.test(ibge)) return false;
++  const uf = Number(ibge.slice(0, 2));
++  if (uf < 11 || uf > 53) return false;
++  let soma = 0;
++  for (let i = 0; i < 6; i++) { const p = Number(ibge[i]) * (i % 2 === 0 ? 1 : 2); soma += p > 9 ? p - 9 : p; }
++  return (10 - (soma % 10)) % 10 === Number(ibge[6]);
++}
++
+ export const MUNICIPIO_PADRAO = SAO_PAULO.ibge;
+ 
+ export function municipioPorIbge(ibge: string): MunicipioConfig {
+   const m = MUNICIPIOS[ibge];
+-  if (!m) throw new Error(`Município ${ibge} ainda não é atendido por este sistema.`);
+-  return m;
++  if (m) return m;
++  // Qualquer município aderente ao padrão nacional (ADN) emite pelo mesmo provedor; a Sefin recusa se ele não for conveniado.
++  if (!ibgeValido(ibge)) throw new Error(`Código IBGE de município inválido: ${ibge}.`);
++  return { ibge, nome: `IBGE ${ibge}`, uf: "", provedor: "nacional", layout: "1.01", cTribMunObrigatorio: false, sugerirCTribMun: () => "",
++    observacoes: "Município do padrão nacional sem particularidades cadastradas." };
+ }
+diff --git a/src/server/empresas.ts b/src/server/empresas.ts
+index 57b5f13..22c520f 100644
+--- a/src/server/empresas.ts
++++ b/src/server/empresas.ts
+@@ -1,7 +1,7 @@
+ import "server-only";
+ import { ApiError } from "./http";
+ import { apenasDigitos, textoLivre, validarCnpj } from "@/lib/nfse/util";
+-import { MUNICIPIOS } from "@/lib/nfse/municipios";
++import { ibgeValido } from "@/lib/nfse/municipios";
+ import { REGIMES } from "@/lib/nfse/regimes";
+ import { normalizarAliquotaIss } from "@/lib/nfse/regimes/nao-optante";
+ import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
+@@ -47,7 +47,7 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
+   }
+   if (!parcial || tem("codigoMunicipio")) {
+     const ibge = apenasDigitos(d.codigoMunicipio || "3550308");
+-    if (!MUNICIPIOS[ibge]) throw new ApiError(400, "Município ainda não atendido. Por enquanto: São Paulo/SP.");
++    if (!ibgeValido(ibge)) throw new ApiError(400, "Código IBGE do município emissor inválido (7 dígitos). Confira em ibge.gov.br ou na ficha do CNPJ.");
+     out.codigoMunicipio = ibge;
+   }
+   if (!parcial || tem("regime")) {
+diff --git a/tests/nfse.test.ts b/tests/nfse.test.ts
+index b78aba9..e1c94cb 100644
+--- a/tests/nfse.test.ts
++++ b/tests/nfse.test.ts
+@@ -118,3 +118,12 @@ test("não optante com IRRF retido: tribFed com vRetIRRF e PIS/COFINS/CSLL não
+   // Simples não leva IRRF
+   assert.ok(!montarDpsXml({ ...params, irrf: 16.88 }).includes("vRetIRRF"));
+ });
++
++test("municípios: Sinop cadastrado; qualquer IBGE válido cai no padrão nacional; IBGE inválido é recusado", async () => {
++  const { municipioPorIbge, ibgeValido } = await import("../src/lib/nfse/municipios");
++  assert.equal(municipioPorIbge("5107909").nome, "Sinop");
++  assert.ok(ibgeValido("3550308") && ibgeValido("5107909") && ibgeValido("3304557") && ibgeValido("4106902"));
++  assert.ok(!ibgeValido("5107900") && !ibgeValido("123") && !ibgeValido("9999999"));
++  assert.equal(municipioPorIbge("4106902").provedor, "nacional"); // Curitiba: sem cadastro próprio
++  assert.throws(() => municipioPorIbge("4106900"), /inválido/);
++});
+-- 
+2.43.0
+

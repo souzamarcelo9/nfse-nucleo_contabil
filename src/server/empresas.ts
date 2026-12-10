@@ -1,7 +1,7 @@
 import "server-only";
 import { ApiError } from "./http";
 import { apenasDigitos, textoLivre, validarCnpj } from "@/lib/nfse/util";
-import { MUNICIPIOS } from "@/lib/nfse/municipios";
+import { ibgeValido } from "@/lib/nfse/municipios";
 import { REGIMES } from "@/lib/nfse/regimes";
 import { normalizarAliquotaIss } from "@/lib/nfse/regimes/nao-optante";
 import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
@@ -47,7 +47,7 @@ export function normalizarEmpresa(d: Dados, parcial = false): Partial<Empresa> {
   }
   if (!parcial || tem("codigoMunicipio")) {
     const ibge = apenasDigitos(d.codigoMunicipio || "3550308");
-    if (!MUNICIPIOS[ibge]) throw new ApiError(400, "Município ainda não atendido. Por enquanto: São Paulo/SP.");
+    if (!ibgeValido(ibge)) throw new ApiError(400, "Código IBGE do município emissor inválido (7 dígitos). Confira em ibge.gov.br ou na ficha do CNPJ.");
     out.codigoMunicipio = ibge;
   }
   if (!parcial || tem("regime")) {
