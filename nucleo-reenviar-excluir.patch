@@ -1,0 +1,251 @@
+From 79585e40be29aa3418318a3a98c611e88bac2f5b Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Thu, 10 Dec 2026 10:53:48 -0300
+Subject: [PATCH] Notas rejeitadas: corrigir e reenviar com dados preenchidos e
+ excluir tentativas
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BqZyPJR3EbiGCisiVCZtFq
+---
+ src/app/(app)/emitir/page.tsx            | 48 +++++++++++++++++++++++-
+ src/app/(app)/notas/[id]/page.tsx        | 13 ++++++-
+ src/app/(app)/notas/page.tsx             | 23 ++++++++++--
+ src/app/api/e/[eid]/notas/[nid]/route.ts | 20 ++++++++++
+ src/server/emissao-paulistana.ts         |  4 +-
+ 5 files changed, 100 insertions(+), 8 deletions(-)
+ create mode 100644 src/app/api/e/[eid]/notas/[nid]/route.ts
+
+diff --git a/src/app/(app)/emitir/page.tsx b/src/app/(app)/emitir/page.tsx
+index 5e3d5b6..4c597ad 100644
+--- a/src/app/(app)/emitir/page.tsx
++++ b/src/app/(app)/emitir/page.tsx
+@@ -1,8 +1,8 @@
+ "use client";
+ import Link from "next/link";
+-import { useMemo, useRef, useState } from "react";
++import { useEffect, useMemo, useRef, useState } from "react";
+ import { Check, Search } from "lucide-react";
+-import { addDoc, collection, serverTimestamp } from "firebase/firestore";
++import { addDoc, collection, doc as docFs, getDoc, serverTimestamp } from "firebase/firestore";
+ import { useApp } from "@/context/AuthContext";
+ import { useColecao } from "@/lib/useColecao";
+ import { api } from "@/lib/api";
+@@ -49,6 +49,39 @@ export default function Emitir() {
+   const [irrfPerc, setIrrfPerc] = useState<string | null>(null);
+   const [tipoRet, setTipoRet] = useState<string | null>(null);
+ 
++  // Reenvio: /emitir?reenviar=<id> abre o formulário já preenchido com os dados de uma tentativa rejeitada.
++  const [reenvio, setReenvio] = useState<{ id: string; erros: any[]; resumo: string; numero?: string } | null>(null);
++  const [avisoReenvio, setAvisoReenvio] = useState("");
++  const reenvioFeito = useRef(false);
++  useEffect(() => {
++    if (!escritorioId || !empresa || reenvioFeito.current) return;
++    const id = new URLSearchParams(window.location.search).get("reenviar");
++    if (!id) return;
++    reenvioFeito.current = true;
++    getDoc(docFs(db(), `escritorios/${escritorioId}/notas/${id}`)).then((s) => {
++      const n: any = s.data();
++      if (!n || (n.status !== "rejeitada" && n.status !== "erro")) { setAvisoReenvio("Essa tentativa não está mais disponível para reenvio."); return; }
++      if (n.empresaId !== empresa.id) { setAvisoReenvio(`Essa nota é da empresa ${n.empresaNome}. Selecione-a no topo da página e abra o reenvio de novo.`); return; }
++      const tm = n.tomador || {};
++      setT({ cpfCnpj: mascaraCpfCnpj(tm.cpfCnpj || ""), nome: tm.nome || "", email: tm.email || "", fone: tm.fone || "", im: tm.inscricaoMunicipal || "", end: { ...ENDERECO_VAZIO, ...(tm.endereco || {}) } });
++      setDisc(n.discriminacao || ""); setValor(n.valor ? String(n.valor).replace(".", ",") : ""); setIssRetido(n.issRetido === true);
++      if (n.competencia) setDCompet(n.competencia);
++      if (n.emissor === "paulistana") {
++        const x = n.paulistana;
++        if (x) { setPau({ codigoServico: x.codigoServico || "", aliquota: String(x.aliquota ?? ""), nbs: x.nbs || "", cClassTrib: x.cClassTrib || "", cIndOp: x.cIndOp || "" }); setTipoRet(x.tipoRetencao ?? "0"); setIrrfPerc(String(x.irrfPerc ?? "")); }
++        else if (n.servico?.codigoServico) setPau((a) => a && { ...a, codigoServico: n.servico.codigoServico });
++      } else {
++        const sv = n.servico?.cTribNac ? servicoPorCodigo(n.servico.cTribNac) : undefined; if (sv) setServ(sv);
++        // E0314: o código municipal usado foi o motivo da rejeição — volta em branco (campo opcional) para a pessoa escolher o certo.
++        const errouMun = (n.erros || []).some((e: any) => e.codigo === "E0314");
++        setCTribMun(errouMun ? "" : n.servico?.cTribMun || "");
++        if (n.atvEvento) setEv({ ...EVENTO_VAZIO, ...n.atvEvento });
++      }
++      setReenvio({ id, erros: n.erros || [], resumo: n.resumo || "", numero: n.numeroNfse });
++      setPasso(3);
++    }).catch(() => setAvisoReenvio("Não foi possível abrir a tentativa para reenvio."));
++  }, [escritorioId, empresa?.id]); // eslint-disable-line react-hooks/exhaustive-deps
++
+   // Valores iniciais a partir da empresa (serviço padrão) — uma única vez.
+   const iniciou = useRef(false);
+   if (empresa && !iniciou.current) {
+@@ -127,6 +160,10 @@ export default function Emitir() {
+     try {
+       const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, irrfPerc: irrfEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
+       setResultado(r);
++      if (reenvio && r.status === "autorizada") { // a tentativa rejeitada foi substituída: tira da lista
++        await api(`/api/e/${escritorioId}/notas/${reenvio.id}`, { metodo: "DELETE" }).catch(() => {});
++        setReenvio(null);
++      }
+       if (r.status === "autorizada" && salvarCliente && doc && !clientes.dados.some((c) => (c.cpfCnpj || "") === doc)) {
+         await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, inscricaoMunicipal: t.im.replace(/\D/g, ""), endereco: normalizarEndereco(t.end) ?? null, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
+       }
+@@ -150,6 +187,13 @@ export default function Emitir() {
+         <li key={p} className="flex-1"><div className={`h-1.5 rounded-full ${i <= passo ? "bg-brand-600" : "bg-ink-200"}`} /><span className={`block mt-1.5 ${i === passo ? "text-brand-800" : "text-ink-500"}`}>{i + 1}. {p}</span></li>))}</ol>
+ 
+       <div className="card p-5 space-y-5">
++        {avisoReenvio && <div className="sm:col-span-2"><Alerta tom="aviso">{avisoReenvio}</Alerta></div>}
++        {reenvio && (
++          <div className="sm:col-span-2"><Alerta tom="info">
++            <b>Reenviando uma nota rejeitada.</b> Os dados da tentativa anterior já estão preenchidos — corrija o que for preciso e emita. Se a nova nota for autorizada, a tentativa rejeitada sai da lista.
++            {reenvio.erros.length > 0 && <ul className="mt-1.5 space-y-1">{reenvio.erros.slice(0, 3).map((e: any, k: number) => <li key={k}><b>{e.codigo}</b> {e.descricao}{DICAS_ERROS[e.codigo] ? <span className="block text-xs">{DICAS_ERROS[e.codigo]}</span> : null}</li>)}</ul>}
++          </Alerta></div>
++        )}
+         {passo === 0 && (<>
+           <h2 className="font-semibold text-brand-900">Tomador do serviço</h2>
+           <div className="relative"><Search size={15} className="absolute left-3 top-2.5 text-ink-300" /><input className="input !pl-9" placeholder="Buscar cliente cadastrado (nome ou CPF/CNPJ)" value={busca} onChange={(e) => setBusca(e.target.value)} />
+diff --git a/src/app/(app)/notas/[id]/page.tsx b/src/app/(app)/notas/[id]/page.tsx
+index bb09904..b883d18 100644
+--- a/src/app/(app)/notas/[id]/page.tsx
++++ b/src/app/(app)/notas/[id]/page.tsx
+@@ -1,7 +1,9 @@
+ "use client";
+ import { use, useEffect, useState } from "react";
+ import { doc, onSnapshot } from "firebase/firestore";
+-import { FileDown, FileCode2, Ban, ExternalLink } from "lucide-react";
++import Link from "next/link";
++import { useRouter } from "next/navigation";
++import { FileDown, FileCode2, Ban, ExternalLink, RotateCcw, Trash2 } from "lucide-react";
+ import { useApp } from "@/context/AuthContext";
+ import { api, baixarArquivo } from "@/lib/api";
+ import { db } from "@/lib/firebase/client";
+@@ -13,6 +15,7 @@ import { DICAS_ERROS } from "@/lib/nfse/providers/nacional/erros";
+ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }> }) {
+   const { id } = use(params);
+   const { escritorioId, podeEmitir } = useApp();
++  const router = useRouter();
+   const [n, setN] = useState<any>(undefined);
+   const [msg, setMsg] = useState<{ tom: "ok" | "erro"; t: string } | null>(null);
+   const [vincular, setVincular] = useState(false); const [arq, setArq] = useState<{ nome: string; xml: string } | null>(null);
+@@ -27,6 +30,12 @@ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }
+     try { const r = await api(`/api/e/${escritorioId}/notas/${id}/cancelar`, { corpo: { cMotivo: motivo, xMotivo: texto } }); setCancel(false); setMsg({ tom: "ok", t: r.resumo || "Nota cancelada." }); }
+     catch (e: any) { setMsg({ tom: "erro", t: e.message + (e.dados?.erros?.[0] ? ` — ${e.dados.erros[0].codigo} ${e.dados.erros[0].descricao}` : "") }); } finally { setBusy(false); }
+   }
++  async function excluirTentativa() {
++    if (!window.confirm("Excluir esta tentativa? Ela não virou nota e os dados digitados serão apagados.")) return;
++    setBusy(true); setMsg(null);
++    try { await api(`/api/e/${escritorioId}/notas/${id}`, { metodo: "DELETE" }); router.replace("/notas"); }
++    catch (e: any) { setMsg({ tom: "erro", t: e.message }); setBusy(false); }
++  }
+   async function enviarVinculo() {
+     if (!arq) return; setBusy(true); setMsg(null);
+     try { const r = await api(`/api/e/${escritorioId}/notas/${id}/vincular`, { corpo: { xml: arq.xml } }); setVincular(false); setArq(null); setMsg({ tom: "ok", t: r.resumo || "XML vinculado." }); }
+@@ -58,6 +67,8 @@ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }
+         {n.xmlRetorno && <button className="btn-secondary" onClick={() => baixar("xml?tipo=retorno", `${nome}-retorno.xml`)}><FileCode2 size={15} /> XML de retorno da Prefeitura</button>}
+         {n.xmlDps && <button className="btn-ghost" onClick={() => baixar("xml?tipo=dps", `${nome}-dps.xml`)}>{n.emissor === "paulistana" ? "XML enviado" : "XML da DPS"}</button>}
+         {n.xmlEvento && <button className="btn-ghost" onClick={() => baixar("xml?tipo=evento", `${nome}-cancelamento.xml`)}>XML do cancelamento</button>}
++        {podeEmitir && (n.status === "rejeitada" || n.status === "erro") && <Link className="btn-primary" href={`/emitir?reenviar=${id}`}><RotateCcw size={15} /> Corrigir e reenviar</Link>}
++        {podeEmitir && (n.status === "rejeitada" || n.status === "erro") && <button className="btn-ghost text-red-700" disabled={busy} onClick={excluirTentativa}><Trash2 size={15} /> Excluir tentativa</button>}
+         {podeEmitir && (n.status === "rejeitada" || n.status === "erro") && n.emissor !== "paulistana" && <button className="btn-secondary" onClick={() => { setMsg(null); setVincular(true); }}><FileCode2 size={15} /> Já emitida no portal do governo? Vincular o XML</button>}
+         {podeEmitir && n.status === "autorizada" && <button className="btn-danger ml-auto" onClick={() => setCancel(true)}><Ban size={15} /> Cancelar nota</button>}
+       </div>
+diff --git a/src/app/(app)/notas/page.tsx b/src/app/(app)/notas/page.tsx
+index 5f0159a..b1d5101 100644
+--- a/src/app/(app)/notas/page.tsx
++++ b/src/app/(app)/notas/page.tsx
+@@ -1,7 +1,7 @@
+ "use client";
+ import Link from "next/link";
+ import { useMemo, useState } from "react";
+-import { Download, ExternalLink, FileDown } from "lucide-react";
++import { Download, ExternalLink, FileDown, RotateCcw, Trash2 } from "lucide-react";
+ import { where } from "firebase/firestore";
+ import JSZip from "jszip";
+ import { useApp } from "@/context/AuthContext";
+@@ -12,7 +12,7 @@ import { formatarData } from "@/lib/formatos";
+ import { formatarMoeda } from "@/lib/nfse/util";
+ 
+ export default function Notas() {
+-  const { escritorioId, empresa, empresas } = useApp();
++  const { escritorioId, empresa, empresas, podeEmitir } = useApp();
+   const [todas, setTodas] = useState(false);
+   const [status, setStatus] = useState(""); const [q, setQ] = useState("");
+   const [de, setDe] = useState(""); const [ate, setAte] = useState("");
+@@ -46,6 +46,16 @@ export default function Notas() {
+     } finally { setZipando(false); }
+   }
+ 
++  const tentativas = lista.filter((n) => n.status === "rejeitada" || n.status === "erro");
++  async function excluir(alvo: any[]) {
++    if (!alvo.length) return;
++    const texto = alvo.length === 1 ? "Excluir esta tentativa? Ela não virou nota e os dados digitados serão apagados." : `Excluir ${alvo.length} tentativas rejeitadas/com erro da lista? Notas emitidas não são afetadas.`;
++    if (!window.confirm(texto)) return;
++    setMsg(""); let falhas = 0;
++    for (const n of alvo) { try { await api(`/api/e/${escritorioId}/notas/${n.id}`, { metodo: "DELETE" }); } catch { falhas++; } }
++    if (falhas) setMsg(`${falhas} tentativa(s) não puderam ser excluídas.`);
++  }
++
+   return (
+     <>
+       <Titulo titulo="Notas emitidas" sub={todas ? "Todas as empresas do escritório" : empresa?.razaoSocial} acao={<button className="btn-secondary" onClick={exportarXml} disabled={zipando}><Download size={15} /> {zipando ? "Gerando ZIP…" : "Exportar XMLs (ZIP)"}</button>} />
+@@ -60,7 +70,7 @@ export default function Notas() {
+       {erro && <Alerta tom="erro">{erro}</Alerta>}
+       <div className="card overflow-x-auto">
+         {carregando ? <Carregando /> : lista.length === 0 ? <Vazio titulo="Nenhuma nota encontrada" /> : (
+-          <table className="w-full"><thead><tr><th className="th">Nº</th><th className="th">Data</th>{todas && <th className="th">Empresa</th>}<th className="th">Tomador</th><th className="th text-right">Valor</th><th className="th">Status</th><th className="th text-center">PDF</th></tr></thead>
++          <table className="w-full"><thead><tr><th className="th">Nº</th><th className="th">Data</th>{todas && <th className="th">Empresa</th>}<th className="th">Tomador</th><th className="th text-right">Valor</th><th className="th">Status</th><th className="th text-center">PDF / Ações</th></tr></thead>
+             <tbody>{lista.map((n) => (
+               <tr key={n.id} className="hover:bg-ink-50">
+                 <td className="td"><Link className="font-semibold text-brand-800 hover:underline" href={`/notas/${n.id}`}>{n.numeroNfse || "—"}</Link></td>
+@@ -71,10 +81,15 @@ export default function Notas() {
+                 <td className="td"><SeloStatus status={n.status} /></td>
+                 <td className="td text-center">{(n.status === "autorizada" || n.status === "cancelada") && (n.xmlNfse
+                   ? <button type="button" className="p-1.5 rounded-md text-brand-800 hover:bg-brand-50" title="Baixar PDF (DANFSe)" aria-label="Baixar PDF" onClick={() => baixarPdf(n)}><FileDown size={16} /></button>
+-                  : n.linkPrefeitura ? <a className="inline-flex p-1.5 rounded-md text-brand-800 hover:bg-brand-50" href={n.linkPrefeitura} target="_blank" rel="noopener noreferrer" title="Abrir PDF na Prefeitura" aria-label="Abrir PDF na Prefeitura"><ExternalLink size={16} /></a> : null)}</td>
++                  : n.linkPrefeitura ? <a className="inline-flex p-1.5 rounded-md text-brand-800 hover:bg-brand-50" href={n.linkPrefeitura} target="_blank" rel="noopener noreferrer" title="Abrir PDF na Prefeitura" aria-label="Abrir PDF na Prefeitura"><ExternalLink size={16} /></a> : null)}
++                  {podeEmitir && (n.status === "rejeitada" || n.status === "erro") && <span className="inline-flex gap-1">
++                    <Link className="inline-flex p-1.5 rounded-md text-brand-800 hover:bg-brand-50" href={`/emitir?reenviar=${n.id}`} title="Corrigir e reenviar" aria-label="Corrigir e reenviar"><RotateCcw size={16} /></Link>
++                    <button type="button" className="p-1.5 rounded-md text-red-700 hover:bg-red-50" title="Excluir tentativa" aria-label="Excluir tentativa" onClick={() => excluir([n])}><Trash2 size={16} /></button>
++                  </span>}</td>
+               </tr>))}</tbody></table>
+         )}
+       </div>
++      {podeEmitir && tentativas.length > 1 && <div className="mt-3"><button className="btn-ghost text-red-700" onClick={() => excluir(tentativas)}><Trash2 size={15} /> Limpar {tentativas.length} tentativas rejeitadas/com erro desta lista</button></div>}
+       {lista.length > 0 && <p className="text-xs text-ink-500 mt-2">{lista.length} nota(s) · autorizadas somam {formatarMoeda(total)} (últimas 300 carregadas)</p>}
+     </>
+   );
+diff --git a/src/app/api/e/[eid]/notas/[nid]/route.ts b/src/app/api/e/[eid]/notas/[nid]/route.ts
+new file mode 100644
+index 0000000..a63653e
+--- /dev/null
++++ b/src/app/api/e/[eid]/notas/[nid]/route.ts
+@@ -0,0 +1,20 @@
++import { adminDb } from "@/server/firebaseAdmin";
++import { ApiError, exigirMembro, idValido, responder } from "@/server/http";
++
++export const runtime = "nodejs";
++
++/** Exclui uma tentativa que não virou nota (rejeitada ou com erro de envio). Notas autorizadas/canceladas nunca são apagadas. */
++export async function DELETE(req: Request, { params }: { params: Promise<{ eid: string; nid: string }> }) {
++  return responder(async () => {
++    const { eid, nid } = await params;
++    await exigirMembro(req, eid, ["admin", "operador"]);
++    if (!idValido(nid)) throw new ApiError(400, "Nota inválida.");
++    const ref = adminDb().doc(`escritorios/${eid}/notas/${nid}`);
++    const snap = await ref.get();
++    if (!snap.exists) return { ok: true, jaExcluida: true };
++    const st = snap.data()!.status;
++    if (st !== "rejeitada" && st !== "erro") throw new ApiError(400, "Só é possível excluir tentativas rejeitadas ou com erro. Notas emitidas não podem ser apagadas.");
++    await ref.delete();
++    return { ok: true };
++  });
++}
+diff --git a/src/server/emissao-paulistana.ts b/src/server/emissao-paulistana.ts
+index 2ec91da..2e99c5d 100644
+--- a/src/server/emissao-paulistana.ts
++++ b/src/server/emissao-paulistana.ts
+@@ -46,7 +46,9 @@ export async function emitirNotaPaulistana(p: { escritorioId: string; empresaId:
+     tx.set(notaRef, {
+       emissor: "paulistana", empresaId: p.empresaId, empresaCnpj: empresa.cnpj, empresaNome: empresa.razaoSocial, ambiente, status: "processando",
+       processandoDesde: FieldValue.serverTimestamp(),
+-      tomador: { cpfCnpj: v.doc, nome: v.nome }, servico: { codigoServico: v.codigoServico, descricao: `Código ${v.codigoServico} da Prefeitura` },
++      tomador: { cpfCnpj: v.doc, nome: v.nome, email: v.email, ...(v.inscricaoMunicipal ? { inscricaoMunicipal: v.inscricaoMunicipal } : {}), ...(v.endereco ? { endereco: v.endereco } : {}) },
++      paulistana: { codigoServico: v.codigoServico, aliquota: v.aliquota, nbs: v.nbs, cClassTrib: v.cClassTrib, cIndOp: v.cIndOp, tipoRetencao: v.tipoRetencao, irrfPerc: v.irrfPerc },
++      servico: { codigoServico: v.codigoServico, descricao: `Código ${v.codigoServico} da Prefeitura` },
+       discriminacao: v.disc, valor: v.valor, issRetido: v.issRetido, aliquotaIss: v.aliquota, tipoRetencaoPisCofins: v.tipoRetencao,
+       irrfPerc: v.irrfPerc, retencoes: { ...calcularRetencoes(v.valor, v.tipoRetencao), irrf: calcularIrrf(v.valor, v.irrfPerc) },
+       criadoPor: n?.criadoPor || p.uid, ...(n ? {} : { criadoEm: FieldValue.serverTimestamp() }),
+-- 
+2.43.0
+

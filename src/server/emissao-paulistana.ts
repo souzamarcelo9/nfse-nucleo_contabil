@@ -46,7 +46,9 @@ export async function emitirNotaPaulistana(p: { escritorioId: string; empresaId:
     tx.set(notaRef, {
       emissor: "paulistana", empresaId: p.empresaId, empresaCnpj: empresa.cnpj, empresaNome: empresa.razaoSocial, ambiente, status: "processando",
       processandoDesde: FieldValue.serverTimestamp(),
-      tomador: { cpfCnpj: v.doc, nome: v.nome }, servico: { codigoServico: v.codigoServico, descricao: `Código ${v.codigoServico} da Prefeitura` },
+      tomador: { cpfCnpj: v.doc, nome: v.nome, email: v.email, ...(v.inscricaoMunicipal ? { inscricaoMunicipal: v.inscricaoMunicipal } : {}), ...(v.endereco ? { endereco: v.endereco } : {}) },
+      paulistana: { codigoServico: v.codigoServico, aliquota: v.aliquota, nbs: v.nbs, cClassTrib: v.cClassTrib, cIndOp: v.cIndOp, tipoRetencao: v.tipoRetencao, irrfPerc: v.irrfPerc },
+      servico: { codigoServico: v.codigoServico, descricao: `Código ${v.codigoServico} da Prefeitura` },
       discriminacao: v.disc, valor: v.valor, issRetido: v.issRetido, aliquotaIss: v.aliquota, tipoRetencaoPisCofins: v.tipoRetencao,
       irrfPerc: v.irrfPerc, retencoes: { ...calcularRetencoes(v.valor, v.tipoRetencao), irrf: calcularIrrf(v.valor, v.irrfPerc) },
       criadoPor: n?.criadoPor || p.uid, ...(n ? {} : { criadoEm: FieldValue.serverTimestamp() }),

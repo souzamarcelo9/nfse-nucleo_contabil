@@ -1,8 +1,8 @@
 "use client";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Search } from "lucide-react";
-import { addDoc, collection, serverTimestamp } from "firebase/firestore";
+import { addDoc, collection, doc as docFs, getDoc, serverTimestamp } from "firebase/firestore";
 import { useApp } from "@/context/AuthContext";
 import { useColecao } from "@/lib/useColecao";
 import { api } from "@/lib/api";
@@ -48,6 +48,39 @@ export default function Emitir() {
   const [pau, setPau] = useState<{ codigoServico: string; aliquota: string; nbs: string; cClassTrib: string; cIndOp: string } | null>(null);
   const [irrfPerc, setIrrfPerc] = useState<string | null>(null);
   const [tipoRet, setTipoRet] = useState<string | null>(null);
+
+  // Reenvio: /emitir?reenviar=<id> abre o formulário já preenchido com os dados de uma tentativa rejeitada.
+  const [reenvio, setReenvio] = useState<{ id: string; erros: any[]; resumo: string; numero?: string } | null>(null);
+  const [avisoReenvio, setAvisoReenvio] = useState("");
+  const reenvioFeito = useRef(false);
+  useEffect(() => {
+    if (!escritorioId || !empresa || reenvioFeito.current) return;
+    const id = new URLSearchParams(window.location.search).get("reenviar");
+    if (!id) return;
+    reenvioFeito.current = true;
+    getDoc(docFs(db(), `escritorios/${escritorioId}/notas/${id}`)).then((s) => {
+      const n: any = s.data();
+      if (!n || (n.status !== "rejeitada" && n.status !== "erro")) { setAvisoReenvio("Essa tentativa não está mais disponível para reenvio."); return; }
+      if (n.empresaId !== empresa.id) { setAvisoReenvio(`Essa nota é da empresa ${n.empresaNome}. Selecione-a no topo da página e abra o reenvio de novo.`); return; }
+      const tm = n.tomador || {};
+      setT({ cpfCnpj: mascaraCpfCnpj(tm.cpfCnpj || ""), nome: tm.nome || "", email: tm.email || "", fone: tm.fone || "", im: tm.inscricaoMunicipal || "", end: { ...ENDERECO_VAZIO, ...(tm.endereco || {}) } });
+      setDisc(n.discriminacao || ""); setValor(n.valor ? String(n.valor).replace(".", ",") : ""); setIssRetido(n.issRetido === true);
+      if (n.competencia) setDCompet(n.competencia);
+      if (n.emissor === "paulistana") {
+        const x = n.paulistana;
+        if (x) { setPau({ codigoServico: x.codigoServico || "", aliquota: String(x.aliquota ?? ""), nbs: x.nbs || "", cClassTrib: x.cClassTrib || "", cIndOp: x.cIndOp || "" }); setTipoRet(x.tipoRetencao ?? "0"); setIrrfPerc(String(x.irrfPerc ?? "")); }
+        else if (n.servico?.codigoServico) setPau((a) => a && { ...a, codigoServico: n.servico.codigoServico });
+      } else {
+        const sv = n.servico?.cTribNac ? servicoPorCodigo(n.servico.cTribNac) : undefined; if (sv) setServ(sv);
+        // E0314: o código municipal usado foi o motivo da rejeição — volta em branco (campo opcional) para a pessoa escolher o certo.
+        const errouMun = (n.erros || []).some((e: any) => e.codigo === "E0314");
+        setCTribMun(errouMun ? "" : n.servico?.cTribMun || "");
+        if (n.atvEvento) setEv({ ...EVENTO_VAZIO, ...n.atvEvento });
+      }
+      setReenvio({ id, erros: n.erros || [], resumo: n.resumo || "", numero: n.numeroNfse });
+      setPasso(3);
+    }).catch(() => setAvisoReenvio("Não foi possível abrir a tentativa para reenvio."));
+  }, [escritorioId, empresa?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Valores iniciais a partir da empresa (serviço padrão) — uma única vez.
   const iniciou = useRef(false);
@@ -127,6 +160,10 @@ export default function Emitir() {
     try {
       const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, irrfPerc: irrfEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
       setResultado(r);
+      if (reenvio && r.status === "autorizada") { // a tentativa rejeitada foi substituída: tira da lista
+        await api(`/api/e/${escritorioId}/notas/${reenvio.id}`, { metodo: "DELETE" }).catch(() => {});
+        setReenvio(null);
+      }
       if (r.status === "autorizada" && salvarCliente && doc && !clientes.dados.some((c) => (c.cpfCnpj || "") === doc)) {
         await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, inscricaoMunicipal: t.im.replace(/\D/g, ""), endereco: normalizarEndereco(t.end) ?? null, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
       }
@@ -150,6 +187,13 @@ export default function Emitir() {
         <li key={p} className="flex-1"><div className={`h-1.5 rounded-full ${i <= passo ? "bg-brand-600" : "bg-ink-200"}`} /><span className={`block mt-1.5 ${i === passo ? "text-brand-800" : "text-ink-500"}`}>{i + 1}. {p}</span></li>))}</ol>
 
       <div className="card p-5 space-y-5">
+        {avisoReenvio && <div className="sm:col-span-2"><Alerta tom="aviso">{avisoReenvio}</Alerta></div>}
+        {reenvio && (
+          <div className="sm:col-span-2"><Alerta tom="info">
+            <b>Reenviando uma nota rejeitada.</b> Os dados da tentativa anterior já estão preenchidos — corrija o que for preciso e emita. Se a nova nota for autorizada, a tentativa rejeitada sai da lista.
+            {reenvio.erros.length > 0 && <ul className="mt-1.5 space-y-1">{reenvio.erros.slice(0, 3).map((e: any, k: number) => <li key={k}><b>{e.codigo}</b> {e.descricao}{DICAS_ERROS[e.codigo] ? <span className="block text-xs">{DICAS_ERROS[e.codigo]}</span> : null}</li>)}</ul>}
+          </Alerta></div>
+        )}
         {passo === 0 && (<>
           <h2 className="font-semibold text-brand-900">Tomador do serviço</h2>
           <div className="relative"><Search size={15} className="absolute left-3 top-2.5 text-ink-300" /><input className="input !pl-9" placeholder="Buscar cliente cadastrado (nome ou CPF/CNPJ)" value={busca} onChange={(e) => setBusca(e.target.value)} />

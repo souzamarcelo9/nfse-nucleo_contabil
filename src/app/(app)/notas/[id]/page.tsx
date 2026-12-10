@@ -1,7 +1,9 @@
 "use client";
 import { use, useEffect, useState } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
-import { FileDown, FileCode2, Ban, ExternalLink } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { FileDown, FileCode2, Ban, ExternalLink, RotateCcw, Trash2 } from "lucide-react";
 import { useApp } from "@/context/AuthContext";
 import { api, baixarArquivo } from "@/lib/api";
 import { db } from "@/lib/firebase/client";
@@ -13,6 +15,7 @@ import { DICAS_ERROS } from "@/lib/nfse/providers/nacional/erros";
 export default function NotaDetalhe({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { escritorioId, podeEmitir } = useApp();
+  const router = useRouter();
   const [n, setN] = useState<any>(undefined);
   const [msg, setMsg] = useState<{ tom: "ok" | "erro"; t: string } | null>(null);
   const [vincular, setVincular] = useState(false); const [arq, setArq] = useState<{ nome: string; xml: string } | null>(null);
@@ -26,6 +29,12 @@ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }
     setBusy(true); setMsg(null);
     try { const r = await api(`/api/e/${escritorioId}/notas/${id}/cancelar`, { corpo: { cMotivo: motivo, xMotivo: texto } }); setCancel(false); setMsg({ tom: "ok", t: r.resumo || "Nota cancelada." }); }
     catch (e: any) { setMsg({ tom: "erro", t: e.message + (e.dados?.erros?.[0] ? ` — ${e.dados.erros[0].codigo} ${e.dados.erros[0].descricao}` : "") }); } finally { setBusy(false); }
+  }
+  async function excluirTentativa() {
+    if (!window.confirm("Excluir esta tentativa? Ela não virou nota e os dados digitados serão apagados.")) return;
+    setBusy(true); setMsg(null);
+    try { await api(`/api/e/${escritorioId}/notas/${id}`, { metodo: "DELETE" }); router.replace("/notas"); }
+    catch (e: any) { setMsg({ tom: "erro", t: e.message }); setBusy(false); }
   }
   async function enviarVinculo() {
     if (!arq) return; setBusy(true); setMsg(null);
@@ -58,6 +67,8 @@ export default function NotaDetalhe({ params }: { params: Promise<{ id: string }
         {n.xmlRetorno && <button className="btn-secondary" onClick={() => baixar("xml?tipo=retorno", `${nome}-retorno.xml`)}><FileCode2 size={15} /> XML de retorno da Prefeitura</button>}
         {n.xmlDps && <button className="btn-ghost" onClick={() => baixar("xml?tipo=dps", `${nome}-dps.xml`)}>{n.emissor === "paulistana" ? "XML enviado" : "XML da DPS"}</button>}
         {n.xmlEvento && <button className="btn-ghost" onClick={() => baixar("xml?tipo=evento", `${nome}-cancelamento.xml`)}>XML do cancelamento</button>}
+        {podeEmitir && (n.status === "rejeitada" || n.status === "erro") && <Link className="btn-primary" href={`/emitir?reenviar=${id}`}><RotateCcw size={15} /> Corrigir e reenviar</Link>}
+        {podeEmitir && (n.status === "rejeitada" || n.status === "erro") && <button className="btn-ghost text-red-700" disabled={busy} onClick={excluirTentativa}><Trash2 size={15} /> Excluir tentativa</button>}
         {podeEmitir && (n.status === "rejeitada" || n.status === "erro") && n.emissor !== "paulistana" && <button className="btn-secondary" onClick={() => { setMsg(null); setVincular(true); }}><FileCode2 size={15} /> Já emitida no portal do governo? Vincular o XML</button>}
         {podeEmitir && n.status === "autorizada" && <button className="btn-danger ml-auto" onClick={() => setCancel(true)}><Ban size={15} /> Cancelar nota</button>}
       </div>
