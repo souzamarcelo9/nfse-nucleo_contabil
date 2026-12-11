@@ -1,0 +1,40 @@
+From dd2e855917131e22b2350fc762cdcc4b009c999b Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Fri, 11 Dec 2026 12:59:36 -0300
+Subject: [PATCH] Notas emitidas: totalizadores no topo da lista (autorizadas,
+ valor, rejeitadas)
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BqZyPJR3EbiGCisiVCZtFq
+---
+ src/app/(app)/notas/page.tsx | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/app/(app)/notas/page.tsx b/src/app/(app)/notas/page.tsx
+index b1d5101..165a627 100644
+--- a/src/app/(app)/notas/page.tsx
++++ b/src/app/(app)/notas/page.tsx
+@@ -27,6 +27,8 @@ export default function Notas() {
+     return !s || [n.tomador?.nome, n.tomador?.cpfCnpj, n.numeroNfse, n.empresaNome].some((v) => String(v || "").toLowerCase().includes(s));
+   }), [dados, status, q, de, ate]);
+   const total = lista.filter((n) => n.status === "autorizada").reduce((a, n) => a + (n.valor || 0), 0);
++  const nAut = lista.filter((n) => n.status === "autorizada").length;
++  const nPend = lista.filter((n) => n.status === "rejeitada" || n.status === "erro").length;
+ 
+   async function baixarPdf(n: any) {
+     setMsg("");
+@@ -59,6 +61,11 @@ export default function Notas() {
+   return (
+     <>
+       <Titulo titulo="Notas emitidas" sub={todas ? "Todas as empresas do escritório" : empresa?.razaoSocial} acao={<button className="btn-secondary" onClick={exportarXml} disabled={zipando}><Download size={15} /> {zipando ? "Gerando ZIP…" : "Exportar XMLs (ZIP)"}</button>} />
++      <div className="grid sm:grid-cols-3 gap-4 mb-4">
++        <div className="card p-4"><p className="label">Notas autorizadas</p><p className="text-2xl font-bold text-brand-900">{nAut}</p></div>
++        <div className="card p-4"><p className="label">Valor autorizado</p><p className="text-2xl font-bold text-brand-900">{formatarMoeda(total)}</p></div>
++        <div className="card p-4"><p className="label">Rejeitadas / com erro</p><p className={`text-2xl font-bold ${nPend ? "text-red-700" : "text-brand-900"}`}>{nPend}</p></div>
++      </div>
+       <div className="card p-4 mb-4 grid sm:grid-cols-5 gap-3 items-end">
+         <input className="input sm:col-span-2" placeholder="Buscar tomador, CPF/CNPJ ou número" value={q} onChange={(e) => setQ(e.target.value)} />
+         <select className="input" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">Todos os status</option><option value="autorizada">Autorizadas</option><option value="cancelada">Canceladas</option><option value="rejeitada">Rejeitadas</option><option value="erro">Falhas</option></select>
+-- 
+2.43.0
+
