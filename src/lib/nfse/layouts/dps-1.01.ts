@@ -46,6 +46,8 @@ export interface ParametrosDps {
   tomador: Partial<TomadorNota>;
   /** Imóvel da operação (grupo IBSCBS/imovel; só com IBS/CBS ativo na empresa). */
   imovel?: ImovelNota;
+  /** Emitir sem o grupo IBS/CBS (a Sefin aceita; mantém o NBS). */
+  semIbsCbs?: boolean;
   /** Grupo Atividade/Evento (serviços do item 12). */
   atvEvento?: AtvEvento;
   /** Campos que só os esquemas mais novos da Sefin aceitam (a produção restrita já exige; a produção pode ainda recusar). */
@@ -99,7 +101,9 @@ export function montarDpsXml(p: ParametrosDps): string {
   const im = apenasDigitos(e.inscricaoMunicipal);
   const ev = p.atvEvento;
   const evEnd = ev?.endereco;
-  const ib = e.ibscbs?.ativo ? e.ibscbs : undefined;
+  // NBS sai sempre que cadastrado; o grupo IBS/CBS só com a opção ligada e se a nota não for marcada "sem IBS/CBS" (ex.: terreno sem CIB).
+  const ib = e.ibscbs?.ativo && !p.semIbsCbs ? e.ibscbs : undefined;
+  const nbs = /^\d{9}$/.test(e.ibscbs?.nbs || "") ? e.ibscbs!.nbs : "";
   const im2 = p.imovel;
   const imovelXml = !ib || !im2 ? "" : `<imovel>${im2.cib ? `<cCIB>${esc(im2.cib)}</cCIB>` : `<end><CEP>${im2.cep}</CEP><xLgr>${esc(im2.logradouro)}</xLgr><nro>${esc(im2.numero)}</nro>${im2.complemento ? `<xCpl>${esc(im2.complemento)}</xCpl>` : ""}<xBairro>${esc(im2.bairro)}</xBairro></end>`}</imovel>`;
   // O grupo IBSCBS já carrega finNFSe e indDest (igual ao portal): nesse caso não se repetem no topo da DPS.
@@ -107,7 +111,7 @@ export function montarDpsXml(p: ParametrosDps): string {
   const eventoXml = ev
     ? `<atvEvento><xNome>${esc(textoLivre(ev.nome, 255))}</xNome><dtIni>${ev.dtIni}</dtIni><dtFim>${ev.dtFim}</dtFim>${ev.idAtvEvt ? `<idAtvEvt>${esc(ev.idAtvEvt)}</idAtvEvt>` : evEnd ? `<end><CEP>${evEnd.cep}</CEP><xLgr>${esc(evEnd.logradouro)}</xLgr><nro>${esc(evEnd.numero || "S/N")}</nro>${evEnd.complemento ? `<xCpl>${esc(evEnd.complemento)}</xCpl>` : ""}<xBairro>${esc(evEnd.bairro)}</xBairro></end>` : ""}</atvEvento>`
     : "";
-  return `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infDPS Id="${id}"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${p.dhEmi}</dhEmi><verAplic>${VER_APLIC}</verAplic><serie>${serie}</serie><nDPS>${p.nDPS}</nDPS><dCompet>${p.dCompet}</dCompet><tpEmit>1</tpEmit>${p.esquema?.finNFSe === false || ib ? "" : "<finNFSe>0</finNFSe>"}<cLocEmi>${cLocEmi}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ>${p.incluirIM && im && im.length <= 15 ? `<IM>${im}</IM>` : ""}${regTrib}</prest>${toma}${p.esquema?.indDest === false || ib ? "" : "<indDest>0</indDest>"}<serv><locPrest><cLocPrestacao>${apenasDigitos(p.cLocPrestacao || cLocEmi)}</cLocPrestacao></locPrest><cServ><cTribNac>${cTribNac}</cTribNac>${cTribMun ? `<cTribMun>${cTribMun}</cTribMun>` : ""}<xDescServ>${esc(descricao)}</xDescServ>${ib ? `<cNBS>${ib.nbs}</cNBS>` : ""}</cServ>${eventoXml}</serv><valores><vServPrest><vServ>${dec2(valor)}</vServ></vServPrest>${trib}</valores>${ibscbsXml}</infDPS></DPS>`;
+  return `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_LEIAUTE}"><infDPS Id="${id}"><tpAmb>${p.ambiente === "producao" ? 1 : 2}</tpAmb><dhEmi>${p.dhEmi}</dhEmi><verAplic>${VER_APLIC}</verAplic><serie>${serie}</serie><nDPS>${p.nDPS}</nDPS><dCompet>${p.dCompet}</dCompet><tpEmit>1</tpEmit>${p.esquema?.finNFSe === false || ib ? "" : "<finNFSe>0</finNFSe>"}<cLocEmi>${cLocEmi}</cLocEmi><prest><CNPJ>${cnpj}</CNPJ>${p.incluirIM && im && im.length <= 15 ? `<IM>${im}</IM>` : ""}${regTrib}</prest>${toma}${p.esquema?.indDest === false || ib ? "" : "<indDest>0</indDest>"}<serv><locPrest><cLocPrestacao>${apenasDigitos(p.cLocPrestacao || cLocEmi)}</cLocPrestacao></locPrest><cServ><cTribNac>${cTribNac}</cTribNac>${cTribMun ? `<cTribMun>${cTribMun}</cTribMun>` : ""}<xDescServ>${esc(descricao)}</xDescServ>${nbs ? `<cNBS>${nbs}</cNBS>` : ""}</cServ>${eventoXml}</serv><valores><vServPrest><vServ>${dec2(valor)}</vServ></vServPrest>${trib}</valores>${ibscbsXml}</infDPS></DPS>`;
 }
 
 /**

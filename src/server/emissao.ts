@@ -58,6 +58,7 @@ function validarEntrada(e: EntradaEmissao): EntradaEmissao {
   return {
     chaveIdempotencia: e.chaveIdempotencia,
     ...(imovel ? { imovel } : {}),
+    ...(e.semIbsCbs === true ? { semIbsCbs: true } : {}),
     ...(irrfBruto !== undefined ? { irrfPerc: Math.round(irrfBruto * 100) / 100 } : {}),
     tomador: { cpfCnpj: doc, nome: textoLivre(e.tomador?.nome, 150), email: String(e.tomador?.email || "").trim().slice(0, 80), fone: apenasDigitos(e.tomador?.fone), ...(inscricaoMunicipal ? { inscricaoMunicipal } : {}), ...(endereco ? { endereco } : {}) },
     cTribNac: serv.c, cTribMun: mun, discriminacao: disc, valor: Math.round(valor * 100) / 100, issRetido: e.issRetido === true, dCompet, ...(atvEvento ? { atvEvento } : {}),
@@ -88,7 +89,7 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
   const entrada = validarEntrada(p.entrada);
   // IRRF: sem valor informado (API/importação), vale o padrão da empresa para tomador PJ. Só Lucro Presumido/Real.
   const pj = apenasDigitos(entrada.tomador.cpfCnpj).length === 14;
-  if (exigeImovel(empresa.ibscbs) && !entrada.imovel) throw new ApiError(400, "Informe o imóvel da operação (CIB ou endereço): a Sefin exige o grupo do imóvel para este indicador de operação (E0932).");
+  if (exigeImovel(empresa.ibscbs, entrada.semIbsCbs) && !entrada.imovel) throw new ApiError(400, "Informe o imóvel da operação (CIB ou endereço): a Sefin exige o grupo do imóvel para este indicador de operação (E0932).");
   entrada.irrfPerc = pj ? entrada.irrfPerc ?? empresa.irrfPJ ?? 0 : 0;
   if (entrada.irrfPerc > 0 && empresa.regime !== "nao_optante") throw new ApiError(400, "A retenção de IRRF só é informada por empresas do Lucro Presumido/Real (não optantes do Simples).");
   entrada.irrfValor = entrada.irrfPerc > 0 ? calcularIrrf(entrada.valor, entrada.irrfPerc) : 0;
@@ -112,7 +113,7 @@ export async function emitirNota(p: { escritorioId: string; empresaId: string; u
       empresaId: p.empresaId, empresaCnpj: empresa.cnpj, empresaNome: empresa.razaoSocial, ambiente, status: "processando",
       processandoDesde: FieldValue.serverTimestamp(),
       tomador: entrada.tomador, servico: { cTribNac: entrada.cTribNac, cTribMun: entrada.cTribMun || "", descricao: servicoPorCodigo(entrada.cTribNac)?.d || "" },
-      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido, irrfPerc: entrada.irrfPerc ?? 0, irrfValor: entrada.irrfValor ?? 0, imovel: entrada.imovel ?? null, atvEvento: entrada.atvEvento ?? null,
+      discriminacao: entrada.discriminacao, valor: entrada.valor, issRetido: entrada.issRetido, irrfPerc: entrada.irrfPerc ?? 0, irrfValor: entrada.irrfValor ?? 0, imovel: entrada.imovel ?? null, semIbsCbs: entrada.semIbsCbs === true, atvEvento: entrada.atvEvento ?? null,
       competencia: entrada.dCompet || null, criadoPor: n?.criadoPor || p.uid, ...(n ? {} : { criadoEm: FieldValue.serverTimestamp() }),
     }, { merge: true });
     return { reaproveitada, dpsExistente: reaproveitada ? n!.dps : null };

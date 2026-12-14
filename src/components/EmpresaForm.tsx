@@ -98,15 +98,16 @@ export default function EmpresaForm({ eid, inicial, onSalvo }: { eid: string; in
           </>)}
           {!pau && d.regime === "nao_optante" && (
             <div className="sm:col-span-3 rounded-lg border border-brand-100 bg-brand-50/40 p-4 space-y-3">
-              <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={!!d.ibscbs?.ativo} onChange={(e) => setD((x) => ({ ...x, ibscbs: { ...(x.ibscbs || IBSCBS_VAZIO), ativo: e.target.checked } }))} /> Informar NBS e IBS/CBS na nota (como o portal nacional)</label>
+              <Campo rotulo="NBS do serviço (9 dígitos, opcional)" dica="Informado em todas as notas, como o portal nacional. Ex.: corretagem de imóveis residenciais = 110012100."><input className="input sm:max-w-xs" inputMode="numeric" maxLength={9} value={String(d.ibscbs?.nbs ?? "")} onChange={(e) => setD((x) => ({ ...x, ibscbs: { ...(x.ibscbs || IBSCBS_VAZIO), nbs: e.target.value.replace(/\D/g, "") } }))} /></Campo>
+              <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={!!d.ibscbs?.ativo} onChange={(e) => setD((x) => ({ ...x, ibscbs: { ...(x.ibscbs || IBSCBS_VAZIO), ativo: e.target.checked } }))} /> Informar IBS/CBS nas notas (como o portal nacional)</label>
               {d.ibscbs?.ativo && (<>
-                <div className="grid sm:grid-cols-5 gap-3">
-                  {([["nbs", "NBS (9 dígitos)", 9], ["cst", "CST IBS/CBS (3)", 3], ["cClassTrib", "cClassTrib (6)", 6], ["cIndOp", "Indicador da operação (6)", 6], ["tpOper", "Tipo de operação (1–5)", 1]] as const).map(([k, r, n]) => (
+                <div className="grid sm:grid-cols-4 gap-3">
+                  {([["cst", "CST IBS/CBS (3)", 3], ["cClassTrib", "cClassTrib (6)", 6], ["cIndOp", "Indicador da operação (6)", 6], ["tpOper", "Tipo de operação (1–5)", 1]] as const).map(([k, r, n]) => (
                     <Campo key={k} rotulo={r}><input className="input" inputMode="numeric" maxLength={n} value={String((d.ibscbs as any)?.[k] ?? "")} onChange={(e) => setD((x) => ({ ...x, ibscbs: { ...(x.ibscbs || IBSCBS_VAZIO), [k]: e.target.value.replace(/\D/g, "") } }))} /></Campo>
                   ))}
                 </div>
                 <button type="button" className="btn-ghost text-sm" onClick={() => setD((x) => ({ ...x, ibscbs: { ...IBSCBS_IMOBILIARIA } }))}>Preencher para imobiliária/corretagem (10.05.01)</button>
-                <p className="text-xs text-ink-500">Valores do exemplo de nota do portal: NBS 110012100, CST 200, cClassTrib 200046, indicador 020301, tipo 1. Confirme com a contabilidade — dependem do serviço.</p>
+                <p className="text-xs text-ink-500">Valores do exemplo de nota do portal: CST 200, cClassTrib 200046, indicador 020301, tipo 1. Com indicador de imóvel é preciso informar o CIB ou o endereço do imóvel; na emissão há a opção "emitir sem IBS/CBS" para terrenos/lotes sem CIB. Confirme com a contabilidade.</p>
               </>)}
             </div>
           )}

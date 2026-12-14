@@ -10,14 +10,15 @@ export const IBSCBS_VAZIO: ConfigIbsCbs = { ativo: false, nbs: "", cst: "", cCla
 
 export function normalizarConfigIbsCbs(raw: any): ConfigIbsCbs {
   const dig = (v: unknown, n: number, nome: string) => { const d = apenasDigitos(v as string); if (d.length !== n) throw new Error(`${nome}: informe ${n} dígitos.`); return d; };
-  if (!raw || raw.ativo !== true) return { ...IBSCBS_VAZIO };
+  // O NBS vale por si só (a nota do portal pode levar NBS sem o grupo IBS/CBS): é guardado mesmo com o IBS/CBS desligado.
+  if (!raw || raw.ativo !== true) { const n = apenasDigitos(raw?.nbs); if (n && n.length !== 9) throw new Error("NBS: informe 9 dígitos."); return { ...IBSCBS_VAZIO, nbs: n }; }
   const tpOper = String(raw.tpOper || "1");
   if (!/^[1-5]$/.test(tpOper)) throw new Error("Tipo de operação (tpOper) deve ser de 1 a 5.");
   return { ativo: true, nbs: dig(raw.nbs, 9, "NBS"), cst: dig(raw.cst, 3, "CST do IBS/CBS"), cClassTrib: dig(raw.cClassTrib, 6, "Classificação tributária (cClassTrib)"), cIndOp: dig(raw.cIndOp, 6, "Indicador da operação (cIndOp)"), tpOper };
 }
 
 /** Indicadores de operação ligados a imóvel (grupo 02 da tabela IndOp, Anexo C): a Sefin exige o grupo imovel (E0932). */
-export const exigeImovel = (cfg?: Pick<ConfigIbsCbs, "ativo" | "cIndOp">): boolean => !!cfg?.ativo && /^02/.test(cfg.cIndOp || "");
+export const exigeImovel = (cfg?: Pick<ConfigIbsCbs, "ativo" | "cIndOp">, semIbsCbs = false): boolean => !!cfg?.ativo && !semIbsCbs && /^02/.test(cfg.cIndOp || "");
 
 /** Imóvel da operação: CIB (8 caracteres) OU endereço (CEP, logradouro, número, bairro). Vazio = sem imóvel. */
 export function normalizarImovel(raw: any): ImovelNota | undefined {

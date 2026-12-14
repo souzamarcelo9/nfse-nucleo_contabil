@@ -35,6 +35,7 @@ export default function Emitir() {
   const [serv, setServ] = useState<ServicoNacional | null>(null);
   const [ev, setEv] = useState<AtvEvento>({ ...EVENTO_VAZIO });
   const [imCib, setImCib] = useState("");
+  const [semIbs, setSemIbs] = useState(false);
   const [imEnd, setImEnd] = useState<EnderecoTomador>({ ...ENDERECO_VAZIO });
   const [codigos, setCodigos] = useState<{ lista: { c: string; aliquota: number | null }[]; parcial: boolean; doCache: boolean } | null>(null);
   const [buscandoCodigos, setBuscandoCodigos] = useState(false);
@@ -80,6 +81,7 @@ export default function Emitir() {
         setIrrfPerc(String(n.irrfPerc ?? ""));
         setCTribMun(errouMun ? "" : n.servico?.cTribMun || "");
         if (n.atvEvento) setEv({ ...EVENTO_VAZIO, ...n.atvEvento });
+        if (n.semIbsCbs) setSemIbs(true);
         if (n.imovel) { setImCib(n.imovel.cib || ""); setImEnd({ ...ENDERECO_VAZIO, cep: n.imovel.cep || "", logradouro: n.imovel.logradouro || "", numero: n.imovel.numero || "", complemento: n.imovel.complemento || "", bairro: n.imovel.bairro || "" }); }
       }
       setReenvio({ id, erros: n.erros || [], resumo: n.resumo || "", numero: n.numeroNfse });
@@ -132,7 +134,7 @@ export default function Emitir() {
       if (ePau) return pauOk ? "" : "Informe o código do serviço (5 dígitos), a alíquota do ISS (0,01 a 5%), o NBS (9), o cClassTrib (6) e o cIndOp (6).";
       if (!serv) return "Escolha o serviço.";
       if (eventoObrigatorio(serv)) { try { normalizarEvento(ev); } catch (e: any) { return e.message; } }
-      if (exigeImovel(empresa?.ibscbs)) {
+      if (exigeImovel(empresa?.ibscbs, semIbs)) {
         try { if (!normalizarImovel({ cib: imCib, cep: imEnd.cep, logradouro: imEnd.logradouro, numero: imEnd.numero, complemento: imEnd.complemento, bairro: imEnd.bairro })) return "Informe o imóvel da operação (CIB ou endereço): o portal nacional exige para este tipo de operação."; }
         catch (e: any) { return e.message; }
       }
@@ -167,7 +169,7 @@ export default function Emitir() {
   async function emitir() {
     setConfirmar(false); setBusy(true); setErro(""); setResultado(null);
     try {
-      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, irrfPerc: irrfEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, irrfPerc: irrfEf, ...(empresa!.ibscbs?.ativo ? { imovel: { cib: imCib, cep: imEnd.cep, logradouro: imEnd.logradouro, numero: imEnd.numero, complemento: imEnd.complemento, bairro: imEnd.bairro } } : {}), ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
+      const r = await api(`/api/e/${escritorioId}/empresas/${empresa!.id}/emitir`, { corpo: { chaveIdempotencia: chave.current, tomador: { cpfCnpj: doc, nome: t.nome, email: t.email, fone: t.fone, inscricaoMunicipal: t.im, endereco: t.end }, ...(ePau ? { cTribNac: "", paulistana: { codigoServico: pau!.codigoServico, aliquota: aliqPau, tipoRetencao: tipoRetEf, irrfPerc: irrfEf, nbs: pau!.nbs, cClassTrib: pau!.cClassTrib, cIndOp: pau!.cIndOp } } : { cTribNac: serv!.c, cTribMun: mun, irrfPerc: irrfEf, ...(empresa!.ibscbs?.ativo ? { semIbsCbs: semIbs, imovel: semIbs ? undefined : { cib: imCib, cep: imEnd.cep, logradouro: imEnd.logradouro, numero: imEnd.numero, complemento: imEnd.complemento, bairro: imEnd.bairro } } : {}), ...(eventoObrigatorio(serv) ? { atvEvento: ev } : {}) }), discriminacao: disc, valor: valorNum, issRetido, dCompet } });
       setResultado(r);
       if (reenvio && r.status === "autorizada") { // a tentativa rejeitada foi substituída: tira da lista
         await api(`/api/e/${escritorioId}/notas/${reenvio.id}`, { metodo: "DELETE" }).catch(() => {});
@@ -178,7 +180,7 @@ export default function Emitir() {
       }
     } catch (e: any) { setErro(e.message); setResultado(e.dados || null); } finally { setBusy(false); }
   }
-  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); setEv({ ...EVENTO_VAZIO }); setImCib(""); setImEnd({ ...ENDERECO_VAZIO }); }
+  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); setEv({ ...EVENTO_VAZIO }); setImCib(""); setSemIbs(false); setImEnd({ ...ENDERECO_VAZIO }); }
 
   if (resultado?.status === "autorizada" || resultado?.status === "validada") return (
     <div className="card p-8 text-center space-y-4 max-w-xl mx-auto">
@@ -281,11 +283,14 @@ export default function Emitir() {
           {!ePau && empresa.ibscbs?.ativo && (
             <div className="rounded-lg border border-brand-100 bg-brand-50/40 p-4 space-y-3">
               <div>
-                <p className="font-medium text-sm">Imóvel da operação (IBS/CBS){exigeImovel(empresa.ibscbs) && <span className="text-red-700"> *</span>}</p>
+                <p className="font-medium text-sm">Imóvel da operação (IBS/CBS){exigeImovel(empresa.ibscbs, semIbs) && <span className="text-red-700"> *</span>}</p>
                 <p className="text-xs text-ink-500">O portal nacional pede o imóvel nas operações imobiliárias. Informe o CIB ou o endereço do imóvel.</p>
               </div>
+              <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={semIbs} onChange={(e) => setSemIbs(e.target.checked)} /><span>Ainda não tenho o CIB nem o endereço do imóvel (ex.: terreno ou lote em construção) — <b>emitir sem IBS/CBS</b> nesta nota. O NBS continua sendo informado. Confirme com a contabilidade.</span></label>
+              {!semIbs && <>
               <Campo rotulo="CIB — Cadastro Imobiliário Brasileiro (8 caracteres, opcional)"><input className="input sm:max-w-xs" maxLength={8} value={imCib} onChange={(e) => setImCib(e.target.value.toUpperCase())} /></Campo>
               {!imCib && <div><span className="label">Ou o endereço do imóvel</span><EnderecoCampos valor={imEnd} onChange={setImEnd} onErro={setErro} /></div>}
+              </>}
             </div>
           )}
           <Campo rotulo="Discriminação do serviço" dica={`${disc.length}/1000`}><textarea className="input" rows={5} maxLength={1000} value={disc} onChange={(e) => setDisc(e.target.value)} placeholder="Ex.: Serviços de consultoria prestados em outubro/2026." /></Campo>

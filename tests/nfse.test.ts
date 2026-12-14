@@ -162,3 +162,24 @@ test("IBS/CBS: indicador 02xxxx (imóvel) exige o grupo do imóvel", async () =>
   assert.ok(!exigeImovel({ ativo: false, cIndOp: "020301" }));
   assert.ok(!exigeImovel(undefined));
 });
+
+test("NBS independente do IBS/CBS: nota da Syara sem grupo IBS/CBS (terreno sem CIB), como a nº 12 do portal", async () => {
+  const { exigeImovel, normalizarConfigIbsCbs, IBSCBS_IMOBILIARIA } = await import("../src/lib/nfse/imovel");
+  const base = { ambiente: "producao" as const, dhEmi: "2026-12-11T18:21:23-03:00", dCompet: "2026-12-11", nDPS: 25, serie: "70000", incluirIM: false, cTribNac: "100501", cTribMun: "",
+    discriminacao: "Comissão referente à venda do terreno", valor: 6300, issRetido: false, irrf: 94.5, tomador: { cpfCnpj: "64963402000174", nome: "INCORPORADORA MF PARQUE NORTE SPE LTDA" }, esquema: { finNFSe: false, indDest: false } };
+  const emp = { ...EMPRESA, regime: "nao_optante" as const, ibscbs: { ...IBSCBS_IMOBILIARIA } };
+  // 1) IBS/CBS desligado, NBS cadastrado: só o cNBS
+  const soNbs = montarDpsXml({ ...base, empresa: { ...emp, ibscbs: { ...IBSCBS_IMOBILIARIA, ativo: false } } });
+  assert.match(soNbs, /<xDescServ>[^<]*<\/xDescServ><cNBS>110012100<\/cNBS><\/cServ>/); assert.ok(!soNbs.includes("<IBSCBS>"));
+  // 2) IBS/CBS ligado, mas a nota marcada "sem IBS/CBS": idem
+  const sem = montarDpsXml({ ...base, empresa: emp, semIbsCbs: true });
+  assert.match(sem, /<cNBS>110012100<\/cNBS>/); assert.ok(!sem.includes("<IBSCBS>") && !sem.includes("<cIndOp>"));
+  assert.match(sem, /<vRetIRRF>94\.50<\/vRetIRRF>/);
+  // 3) sem a marca e com imóvel: grupo completo
+  assert.match(montarDpsXml({ ...base, empresa: emp, imovel: { cib: "24881490", cep: "", logradouro: "", numero: "", bairro: "" } }), /<IBSCBS>.*<cCIB>24881490<\/cCIB>/);
+  // imóvel só é exigido quando o IBS/CBS vai na nota
+  assert.ok(exigeImovel(emp.ibscbs) && !exigeImovel(emp.ibscbs, true) && !exigeImovel({ ...emp.ibscbs, ativo: false }));
+  // configuração com IBS/CBS desligado preserva o NBS
+  assert.equal(normalizarConfigIbsCbs({ ativo: false, nbs: "110012100" }).nbs, "110012100");
+  assert.throws(() => normalizarConfigIbsCbs({ ativo: false, nbs: "123" }), /NBS/);
+});

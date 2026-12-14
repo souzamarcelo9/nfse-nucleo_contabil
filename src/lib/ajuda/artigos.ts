@@ -19,7 +19,8 @@ export const ARTIGOS: Artigo[] = [
     texto: `A Sefin exige o grupo do imóvel na DPS quando o código indicador da operação (cIndOp) é de operação com imóvel (começa com 02, ex.: 020301 — intermediação de bem imóvel).
 Como resolver: na tela Emitir NFS-e, no passo do serviço, preencha o bloco "Imóvel da operação (IBS/CBS)": informe o CIB (Cadastro Imobiliário Brasileiro, 8 caracteres) OU o endereço do imóvel (CEP, logradouro, número e bairro; a busca por CEP completa o resto). Depois emita de novo.
 Se o bloco não aparece: a empresa precisa estar com "Informar NBS e IBS/CBS na nota" ligado (Empresas → editar → empresa não optante do Simples). Para imobiliária/corretagem (serviço 10.05.01) use o botão "Preencher para imobiliária/corretagem".
-Obs.: o sistema já barra a emissão sem imóvel quando o indicador é de imóvel.`,
+Obs.: o sistema já barra a emissão sem imóvel quando o indicador é de imóvel.
+Terreno/lote em construção, sem CIB nem endereço: o imóvel NÃO é obrigatório em geral — só quando a nota leva o grupo IBS/CBS com indicador de imóvel. Na emissão, marque "Ainda não tenho o CIB nem o endereço do imóvel — emitir sem IBS/CBS nesta nota": a nota sai com NBS e sem o grupo IBS/CBS (a Sefin aceitou notas assim). Confirme com a contabilidade se isso é adequado para a operação.`,
   },
   {
     id: "e0314-cod-municipal", titulo: "E0314 — código de tributação municipal inválido", erros: ["E0314"],
@@ -146,7 +147,7 @@ Emissor Nacional (não optante): o sistema informa PIS 0,65% e COFINS 3% como ap
   {
     id: "ibscbs-nbs", titulo: "IBS/CBS e NBS na nota (Reforma Tributária)",
     tags: ["ibs", "cbs", "nbs", "reforma tributária", "cst", "cClassTrib", "classificação tributária", "indicador de operação", "cindop"],
-    texto: `Para empresas não optantes do Simples no Emissor Nacional, ligue "Informar NBS e IBS/CBS na nota (como o portal nacional)" em Empresas → editar. Campos: NBS (9 dígitos), CST do IBS/CBS (3), cClassTrib (6), indicador da operação (6) e tipo de operação (1–5). Para imobiliária/corretagem (10.05.01) use o botão de preenchimento: NBS 110012100, CST 200, cClassTrib 200046, indicador 020301, tipo 1 (valores de uma nota do portal; confirme com a contabilidade). Com indicador de imóvel é obrigatório informar o imóvel na emissão (veja E0932). Os valores de IBS/CBS que aparecem na nota são calculados pela Sefin. O NBS é um por empresa.`,
+    texto: `Para empresas não optantes do Simples no Emissor Nacional, ligue "Informar NBS e IBS/CBS na nota (como o portal nacional)" em Empresas → editar. Campos: NBS (9 dígitos), CST do IBS/CBS (3), cClassTrib (6), indicador da operação (6) e tipo de operação (1–5). Para imobiliária/corretagem (10.05.01) use o botão de preenchimento: NBS 110012100, CST 200, cClassTrib 200046, indicador 020301, tipo 1 (valores de uma nota do portal; confirme com a contabilidade). Com indicador de imóvel é obrigatório informar o imóvel na emissão (veja E0932). Os valores de IBS/CBS que aparecem na nota são calculados pela Sefin. O NBS é um por empresa e pode ser cadastrado mesmo com o IBS/CBS desligado (a nota sai só com NBS). Em operações sem imóvel identificado (terreno/lote sem CIB), use a opção "emitir sem IBS/CBS" na emissão.`,
   },
   {
     id: "tomador-endereco", titulo: "Endereço e dados do tomador na nota",

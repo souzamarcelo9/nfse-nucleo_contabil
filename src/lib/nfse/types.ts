@@ -130,6 +130,7 @@ export interface EntradaEmissao {
   issRetido: boolean;
   dCompet?: string; // AAAA-MM-DD (padrão: hoje)
   atvEvento?: AtvEvento; // serviços do item 12 (eventos)
+  semIbsCbs?: boolean; // emitir esta nota sem o grupo IBS/CBS (ex.: terreno/lote sem CIB)
   imovel?: ImovelNota; // grupo IBSCBS/imovel (empresas com IBS/CBS ativo)
   irrfPerc?: number; // % de IRRF retido (só não optantes e tomador PJ); no Nacional vai em tribFed/vRetIRRF
   irrfValor?: number; // calculado no servidor: valor × irrfPerc
