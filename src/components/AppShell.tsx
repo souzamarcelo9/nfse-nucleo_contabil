@@ -4,6 +4,7 @@ import { usePathname } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { BarChart3, Building2, FileInput, FilePlus2, FileText, Home, LogOut, Menu, Users, X } from "lucide-react";
 import { useApp } from "@/context/AuthContext";
+import AjudaChat from "@/components/AjudaChat";
 import { AMBIENTES } from "@/lib/nfse/types";
 
 const NAV = [
@@ -81,6 +82,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           )}
         </header>
         <main className="p-4 sm:p-6 max-w-6xl w-full mx-auto">{children}</main>
+        <AjudaChat />
       </div>
     </div>
   );
