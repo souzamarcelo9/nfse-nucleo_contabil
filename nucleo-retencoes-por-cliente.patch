@@ -1,0 +1,216 @@
+From f764c73e644a290223ba5402e4f100d625ff3e4c Mon Sep 17 00:00:00 2001
+From: claude <noreply@anthropic.com>
+Date: Tue, 15 Dec 2026 02:53:57 -0300
+Subject: [PATCH] =?UTF-8?q?Clientes:=20reten=C3=A7=C3=B5es=20padr=C3=A3o?=
+ =?UTF-8?q?=20por=20cliente=20(ISS=20retido,=20IRRF,=20PIS/COFINS/CSLL)=20?=
+ =?UTF-8?q?pr=C3=A9-carregadas=20na=20emiss=C3=A3o?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01BqZyPJR3EbiGCisiVCZtFq
+---
+ firebase/firestore.rules          |  2 +-
+ src/app/(app)/clientes/page.tsx   | 26 +++++++++++++++++++-------
+ src/app/(app)/emitir/page.tsx     | 13 ++++++++++---
+ src/lib/ajuda/artigos.ts          |  5 +++++
+ src/lib/nfse/retencoes-cliente.ts | 16 ++++++++++++++++
+ tests/nfse.test.ts                | 10 ++++++++++
+ 6 files changed, 61 insertions(+), 11 deletions(-)
+ create mode 100644 src/lib/nfse/retencoes-cliente.ts
+
+diff --git a/firebase/firestore.rules b/firebase/firestore.rules
+index fb415a5..3f14346 100644
+--- a/firebase/firestore.rules
++++ b/firebase/firestore.rules
+@@ -46,7 +46,7 @@ service cloud.firestore {
+       match /clientes/{cid} {
+         allow read: if souMembro(eid);
+         allow create, update: if podeEscrever(eid) &&
+-          request.resource.data.keys().hasOnly(["nome", "cpfCnpj", "email", "telefone", "endereco", "inscricaoMunicipal", "observacoes", "empresaIds", "criadoEm", "atualizadoEm", "criadoPor"]) &&
++          request.resource.data.keys().hasOnly(["nome", "cpfCnpj", "email", "telefone", "endereco", "inscricaoMunicipal", "retencoes", "observacoes", "empresaIds", "criadoEm", "atualizadoEm", "criadoPor"]) &&
+           request.resource.data.nome is string && request.resource.data.nome.size() > 1 && request.resource.data.nome.size() <= 150 &&
+           request.resource.data.cpfCnpj is string && request.resource.data.cpfCnpj.size() in [0, 11, 14];
+         allow delete: if souAdmin(eid);
+diff --git a/src/app/(app)/clientes/page.tsx b/src/app/(app)/clientes/page.tsx
+index 9aa6f0f..a36d3c5 100644
+--- a/src/app/(app)/clientes/page.tsx
++++ b/src/app/(app)/clientes/page.tsx
+@@ -1,4 +1,6 @@
+ "use client";
++import { normalizarRetencoesCliente } from "@/lib/nfse/retencoes-cliente";
++import { TIPOS_RETENCAO } from "@/lib/nfse/providers/paulistana/retencao";
+ import { useMemo, useState, useEffect } from "react";
+ import { addDoc, collection, deleteDoc, doc, serverTimestamp, updateDoc } from "firebase/firestore";
+ import { Plus, Search, Trash2 } from "lucide-react";
+@@ -14,11 +16,11 @@ import { BotaoLupa, CartaoCnpj, useConsultaCnpj, type DadosReceita } from "@/com
+ import { ENDERECO_VAZIO, normalizarEndereco, normalizarInscricaoMunicipal } from "@/lib/nfse/tomador";
+ import type { EnderecoTomador } from "@/lib/nfse/types";
+ 
+-type Cliente = { id: string; nome: string; cpfCnpj: string; email?: string; telefone?: string; observacoes?: string; inscricaoMunicipal?: string; endereco?: Partial<EnderecoTomador> };
+-const vazio = { nome: "", cpfCnpj: "", email: "", telefone: "", observacoes: "", inscricaoMunicipal: "", endereco: { ...ENDERECO_VAZIO } };
++type Cliente = { id: string; nome: string; cpfCnpj: string; email?: string; telefone?: string; observacoes?: string; inscricaoMunicipal?: string; endereco?: Partial<EnderecoTomador>; retencoes?: { issRetido?: boolean; irrfPerc?: number | null; tipoRetencao?: string | null } | null };
++const vazio = { nome: "", cpfCnpj: "", email: "", telefone: "", observacoes: "", inscricaoMunicipal: "", endereco: { ...ENDERECO_VAZIO }, issRetido: false, irrfPerc: "", tipoRetencao: "" };
+ 
+ export default function Clientes() {
+-  const { escritorioId, podeEmitir, ehAdmin, user } = useApp();
++  const { escritorioId, podeEmitir, ehAdmin, user, empresas } = useApp();
+   const { dados, carregando } = useColecao<Cliente>(escritorioId ? `escritorios/${escritorioId}/clientes` : null);
+   const [q, setQ] = useState(""); const [edit, setEdit] = useState<(typeof vazio & { id?: string }) | null>(null); const [erro, setErro] = useState(""); const [busy, setBusy] = useState(false);
+   const lista = useMemo(() => dados.filter((c) => { const s = q.trim().toLowerCase(); return !s || c.nome?.toLowerCase().includes(s) || (c.cpfCnpj || "").includes(s.replace(/\D/g, "") || "§"); }).sort((a, b) => (a.nome || "").localeCompare(b.nome || "", "pt-BR")), [dados, q]);
+@@ -30,11 +32,11 @@ export default function Clientes() {
+     e.preventDefault(); setErro("");
+     const d = edit!.cpfCnpj.replace(/\D/g, "");
+     if (d && !validarCpfCnpj(d)) return setErro("CPF/CNPJ inválido.");
+-    let endereco, inscricaoMunicipal;
+-    try { endereco = normalizarEndereco(edit!.endereco); inscricaoMunicipal = normalizarInscricaoMunicipal(edit!.inscricaoMunicipal); } catch (err) { return setErro((err as Error).message); }
++    let endereco, inscricaoMunicipal, retencoes;
++    try { endereco = normalizarEndereco(edit!.endereco); inscricaoMunicipal = normalizarInscricaoMunicipal(edit!.inscricaoMunicipal); retencoes = d.length === 14 ? normalizarRetencoesCliente({ issRetido: edit!.issRetido, irrfPerc: edit!.irrfPerc, tipoRetencao: edit!.tipoRetencao }) : null; } catch (err) { return setErro((err as Error).message); }
+     setBusy(true);
+     try {
+-      const base = { nome: edit!.nome.trim(), cpfCnpj: d, email: edit!.email.trim(), telefone: edit!.telefone.replace(/\D/g, ""), observacoes: edit!.observacoes.trim(), inscricaoMunicipal, endereco: endereco ?? null, atualizadoEm: serverTimestamp() };
++      const base = { nome: edit!.nome.trim(), cpfCnpj: d, email: edit!.email.trim(), telefone: edit!.telefone.replace(/\D/g, ""), observacoes: edit!.observacoes.trim(), inscricaoMunicipal, endereco: endereco ?? null, retencoes, atualizadoEm: serverTimestamp() };
+       if (edit!.id) await updateDoc(doc(db(), `escritorios/${escritorioId}/clientes/${edit!.id}`), base);
+       else await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { ...base, empresaIds: [], criadoEm: serverTimestamp(), criadoPor: user?.uid });
+       setEdit(null);
+@@ -51,7 +53,7 @@ export default function Clientes() {
+           <table className="w-full"><thead><tr><th className="th">Nome</th><th className="th">CPF/CNPJ</th><th className="th">E-mail</th><th className="th" /></tr></thead>
+             <tbody>{lista.map((c) => (
+               <tr key={c.id} className="hover:bg-ink-50">
+-                <td className="td"><button className="font-semibold text-brand-800 hover:underline text-left" disabled={!podeEmitir} onClick={() => { setErro(""); setEdit({ nome: c.nome, cpfCnpj: c.cpfCnpj || "", email: c.email || "", telefone: c.telefone || "", observacoes: c.observacoes || "", inscricaoMunicipal: c.inscricaoMunicipal || "", endereco: { ...ENDERECO_VAZIO, ...(c.endereco || {}) }, id: c.id }); }}>{c.nome}</button></td>
++                <td className="td"><button className="font-semibold text-brand-800 hover:underline text-left" disabled={!podeEmitir} onClick={() => { setErro(""); setEdit({ nome: c.nome, cpfCnpj: c.cpfCnpj || "", email: c.email || "", telefone: c.telefone || "", observacoes: c.observacoes || "", inscricaoMunicipal: c.inscricaoMunicipal || "", endereco: { ...ENDERECO_VAZIO, ...(c.endereco || {}) }, issRetido: c.retencoes?.issRetido === true, irrfPerc: c.retencoes?.irrfPerc != null ? String(c.retencoes.irrfPerc) : "", tipoRetencao: c.retencoes?.tipoRetencao || "", id: c.id }); }}>{c.nome}</button></td>
+                 <td className="td tabular-nums">{mascaraCpfCnpj(c.cpfCnpj || "")}</td><td className="td">{c.email}</td>
+                 <td className="td text-right">{ehAdmin && <button aria-label="Excluir" className="p-1 text-rose-600" onClick={() => excluir(c)}><Trash2 size={15} /></button>}</td>
+               </tr>))}</tbody></table>)}
+@@ -66,6 +68,16 @@ export default function Clientes() {
+           <div className="grid grid-cols-2 gap-3"><Campo rotulo="E-mail"><input className="input" type="email" value={edit.email} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></Campo><Campo rotulo="Telefone"><input className="input" value={edit.telefone} onChange={(e) => setEdit({ ...edit, telefone: e.target.value })} /></Campo></div>
+           <Campo rotulo="Inscrição municipal (CCM)" dica="Só para tomador estabelecido em São Paulo. Opcional."><input className="input" inputMode="numeric" maxLength={12} value={edit.inscricaoMunicipal} onChange={(e) => setEdit({ ...edit, inscricaoMunicipal: e.target.value.replace(/\D/g, "") })} /></Campo>
+           <div><span className="label">Endereço</span><EnderecoCampos valor={edit.endereco as EnderecoTomador} onChange={(endereco) => setEdit({ ...edit, endereco })} onErro={setErro} /></div>
++          {edit.cpfCnpj.replace(/\D/g, "").length === 14 && (
++            <div className="rounded-lg border border-brand-100 bg-brand-50/40 p-3 space-y-3">
++              <div><p className="text-sm font-medium">Retenções padrão deste cliente (opcional)</p><p className="text-xs text-ink-500">Pré-preenchem a emissão quando este cliente é escolhido — você ainda pode mudar em cada nota. Ex.: hospital que retém ISS e IRRF.</p></div>
++              <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={edit.issRetido} onChange={(e) => setEdit({ ...edit, issRetido: e.target.checked })} /> Este cliente retém o ISS</label>
++              <Campo rotulo="IRRF retido (%)" dica="Em branco = usar o padrão da empresa. 0 = este cliente não retém."><input className="input sm:max-w-[8rem]" inputMode="decimal" value={edit.irrfPerc} onChange={(e) => setEdit({ ...edit, irrfPerc: e.target.value.replace(/[^\d.,]/g, "") })} placeholder="ex.: 1,5" /></Campo>
++              {empresas.some((x) => x.emissor === "paulistana") && (
++                <Campo rotulo="Retenção de PIS/COFINS/CSLL (Nota Paulistana)"><select className="input" value={edit.tipoRetencao} onChange={(e) => setEdit({ ...edit, tipoRetencao: e.target.value })}><option value="">Usar o padrão da empresa</option>{Object.entries(TIPOS_RETENCAO).map(([k, x]) => <option key={k} value={k}>{x.rotulo}</option>)}</select></Campo>
++              )}
++            </div>
++          )}
+           <Campo rotulo="Observações"><textarea className="input" rows={2} value={edit.observacoes} onChange={(e) => setEdit({ ...edit, observacoes: e.target.value })} /></Campo>
+           {erro && <Alerta tom="erro">{erro}</Alerta>}
+           <div className="flex justify-end gap-2"><button type="button" className="btn-ghost" onClick={() => setEdit(null)}>Cancelar</button><button className="btn-primary" disabled={busy}>Salvar</button></div>
+diff --git a/src/app/(app)/emitir/page.tsx b/src/app/(app)/emitir/page.tsx
+index c312fe6..1dafea0 100644
+--- a/src/app/(app)/emitir/page.tsx
++++ b/src/app/(app)/emitir/page.tsx
+@@ -21,6 +21,7 @@ import { EventoCampos } from "@/components/EventoCampos";
+ import { EVENTO_VAZIO, eventoObrigatorio, normalizarEvento } from "@/lib/nfse/evento";
+ import { ENDERECO_VAZIO, faltasEnderecoNacional, normalizarEndereco } from "@/lib/nfse/tomador";
+ import type { AtvEvento, EnderecoTomador } from "@/lib/nfse/types";
++import { normalizarRetencoesCliente } from "@/lib/nfse/retencoes-cliente";
+ import { exigeImovel, normalizarImovel } from "@/lib/nfse/imovel";
+ 
+ const PASSOS = ["Pessoas", "Serviço", "Valores", "Revisão"];
+@@ -36,6 +37,7 @@ export default function Emitir() {
+   const [ev, setEv] = useState<AtvEvento>({ ...EVENTO_VAZIO });
+   const [imCib, setImCib] = useState("");
+   const [semIbs, setSemIbs] = useState(false);
++  const [retDoCliente, setRetDoCliente] = useState("");
+   const [imEnd, setImEnd] = useState<EnderecoTomador>({ ...ENDERECO_VAZIO });
+   const [codigos, setCodigos] = useState<{ lista: { c: string; aliquota: number | null }[]; parcial: boolean; doCache: boolean } | null>(null);
+   const [buscandoCodigos, setBuscandoCodigos] = useState(false);
+@@ -163,7 +165,11 @@ export default function Emitir() {
+         : { tom: "aviso", t: `O município não retornou parametrização para este código (HTTP ${r.http}${r.mensagem ? `: ${r.mensagem}` : ""}). Pode ser só a consulta; a emissão confirma.` });
+       } catch (e: any) { setConf({ tom: "erro", t: e.message }); }
+   }
+-  function aplicarCliente(c: any) { setT({ cpfCnpj: c.cpfCnpj || "", nome: c.nome || "", email: c.email || "", fone: c.telefone || "", im: c.inscricaoMunicipal || "", end: { ...ENDERECO_VAZIO, ...(c.endereco || {}) } }); setBusca(""); }
++  function aplicarCliente(c: any) {
++    // Retenções padrão do cliente (ex.: hospital retém ISS/IRRF; pessoa física não): pré-carregam, mas continuam editáveis.
++    setIssRetido(c.retencoes?.issRetido === true); setIrrfPerc(c.retencoes?.irrfPerc != null ? String(c.retencoes.irrfPerc) : null); setTipoRet(c.retencoes?.tipoRetencao ?? null);
++    setRetDoCliente(c.retencoes ? c.nome || "cliente" : "");
++    setT({ cpfCnpj: c.cpfCnpj || "", nome: c.nome || "", email: c.email || "", fone: c.telefone || "", im: c.inscricaoMunicipal || "", end: { ...ENDERECO_VAZIO, ...(c.endereco || {}) } }); setBusca(""); }
+   const cnpjQ = useConsultaCnpj();
+   const usarDadosReceita = (r: DadosReceita) => { setT((x) => ({ ...x, nome: r.razaoSocial || x.nome, email: r.email || x.email, fone: r.telefone || x.fone, end: { ...ENDERECO_VAZIO, ...r.endereco } })); cnpjQ.limpar(); };
+   async function emitir() {
+@@ -176,11 +182,11 @@ export default function Emitir() {
+         setReenvio(null);
+       }
+       if (r.status === "autorizada" && salvarCliente && doc && !clientes.dados.some((c) => (c.cpfCnpj || "") === doc)) {
+-        await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, inscricaoMunicipal: t.im.replace(/\D/g, ""), endereco: normalizarEndereco(t.end) ?? null, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
++        await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, inscricaoMunicipal: t.im.replace(/\D/g, ""), endereco: normalizarEndereco(t.end) ?? null, retencoes: doc.length === 14 ? normalizarRetencoesCliente({ issRetido, irrfPerc: irrfEf > 0 ? irrfEf : null, tipoRetencao: ePau && tipoRetEf !== "0" ? tipoRetEf : null }) : null, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
+       }
+     } catch (e: any) { setErro(e.message); setResultado(e.dados || null); } finally { setBusy(false); }
+   }
+-  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); setEv({ ...EVENTO_VAZIO }); setImCib(""); setSemIbs(false); setImEnd({ ...ENDERECO_VAZIO }); }
++  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); setEv({ ...EVENTO_VAZIO }); setImCib(""); setSemIbs(false); setRetDoCliente(""); setIssRetido(false); setIrrfPerc(null); setTipoRet(null); setImEnd({ ...ENDERECO_VAZIO }); }
+ 
+   if (resultado?.status === "autorizada" || resultado?.status === "validada") return (
+     <div className="card p-8 text-center space-y-4 max-w-xl mx-auto">
+@@ -295,6 +301,7 @@ export default function Emitir() {
+           )}
+           <Campo rotulo="Discriminação do serviço" dica={`${disc.length}/1000`}><textarea className="input" rows={5} maxLength={1000} value={disc} onChange={(e) => setDisc(e.target.value)} placeholder="Ex.: Serviços de consultoria prestados em outubro/2026." /></Campo>
+           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={issRetido} onChange={(e) => setIssRetido(e.target.checked)} /> ISS retido pelo tomador</label>
++          {retDoCliente && <p className="text-xs text-ink-500 -mt-1">Retenções carregadas do cadastro de <b>{retDoCliente}</b>. Altere aqui se esta nota for diferente.</p>}
+           {ePau && (
+             <Campo rotulo="Retenção de PIS/COFINS/CSLL" dica={doc.length === 14 ? "Tomador pessoa jurídica: escolha o tipo de retenção (padrão da empresa já selecionado)." : "Sem retenção: o tomador não é pessoa jurídica (CNPJ)."}>
+               <select className="input" disabled={doc.length !== 14} value={tipoRetEf} onChange={(e) => setTipoRet(e.target.value)}>{Object.entries(TIPOS_RETENCAO).map(([k, t]) => <option key={k} value={k}>{t.rotulo}</option>)}</select>
+diff --git a/src/lib/ajuda/artigos.ts b/src/lib/ajuda/artigos.ts
+index f74f9c5..16a4f10 100644
+--- a/src/lib/ajuda/artigos.ts
++++ b/src/lib/ajuda/artigos.ts
+@@ -138,6 +138,11 @@ Antes de tentar de novo, confira no portal nacional (ou na prefeitura) se a nota
+ Configuração: Empresas → editar → "IRRF retido padrão (%)" (ex.: 1,5). Na emissão, o campo "IRRF retido (%)" já vem com o padrão e mostra o valor em reais (1,5% de R$ 5.000,00 = R$ 75,00); pode alterar a cada nota ou zerar.
+ No Emissor Nacional só vale para empresas NÃO optantes do Simples (o Simples não retém IRRF nesta nota). Na Nota Paulistana o valor sai em ValorIR. O percentual correto depende do serviço e do tomador — confirme com o contador.`,
+   },
++  {
++    id: "retencoes-por-cliente", titulo: "Cliente que retém e cliente que não retém (pessoa física x hospital/empresa)",
++    tags: ["retenção por cliente", "retém iss", "iss retido", "hospital", "pessoa física", "pessoa jurídica", "retido", "não retido", "padrão do cliente", "mesma empresa vários clientes"],
++    texto: `Quando a mesma empresa atende clientes que retêm impostos (ex.: hospital) e clientes que não retêm (pessoa física), cadastre as retenções no próprio cliente: Clientes → abrir o cliente (pessoa jurídica) → "Retenções padrão deste cliente": marque "Este cliente retém o ISS", informe o IRRF (%) e, na Nota Paulistana, o tipo de retenção de PIS/COFINS/CSLL. Ao escolher esse cliente na emissão, os campos já vêm preenchidos; para pessoa física nada é retido. Em qualquer nota dá para alterar: "ISS retido pelo tomador" e "IRRF retido (%)" são editáveis na emissão. Na primeira nota emitida para um cliente novo, a opção "salvar cliente" já guarda as retenções usadas. Quais retenções valem para cada cliente deve ser confirmado com o contador.`,
++  },
+   {
+     id: "retencao-pis-cofins-csll", titulo: "Retenção de PIS/COFINS/CSLL (Lucro Presumido)",
+     tags: ["pis", "cofins", "csll", "retenção", "contribuições sociais retidas", "lucro presumido", "retido", "não retido"],
+diff --git a/src/lib/nfse/retencoes-cliente.ts b/src/lib/nfse/retencoes-cliente.ts
+new file mode 100644
+index 0000000..bd69cb7
+--- /dev/null
++++ b/src/lib/nfse/retencoes-cliente.ts
+@@ -0,0 +1,16 @@
++/** Retenções padrão de um cliente (tomador): pré-carregam a emissão — hospital retém, pessoa física não. */
++import { TIPOS_RETENCAO } from "./providers/paulistana/retencao";
++
++export interface RetencoesCliente { issRetido: boolean; irrfPerc: number | null; tipoRetencao: string | null }
++
++/** Normaliza o que vem do formulário. Sem nenhuma retenção marcada devolve null (cliente sem padrão: vale o da empresa). */
++export function normalizarRetencoesCliente(raw: any): RetencoesCliente | null {
++  if (!raw) return null;
++  const issRetido = raw.issRetido === true;
++  const bruto = raw.irrfPerc == null || raw.irrfPerc === "" ? null : Number(String(raw.irrfPerc).replace(",", "."));
++  if (bruto !== null && (!Number.isFinite(bruto) || bruto < 0 || bruto > 15)) throw new Error("O percentual de IRRF deve estar entre 0 e 15%.");
++  const tipo = raw.tipoRetencao == null || raw.tipoRetencao === "" ? null : String(raw.tipoRetencao);
++  if (tipo !== null && !TIPOS_RETENCAO[tipo]) throw new Error("Tipo de retenção de PIS/COFINS/CSLL inválido.");
++  if (!issRetido && bruto === null && tipo === null) return null;
++  return { issRetido, irrfPerc: bruto === null ? null : Math.round(bruto * 100) / 100, tipoRetencao: tipo };
++}
+diff --git a/tests/nfse.test.ts b/tests/nfse.test.ts
+index 93963a0..70384f3 100644
+--- a/tests/nfse.test.ts
++++ b/tests/nfse.test.ts
+@@ -183,3 +183,13 @@ test("NBS independente do IBS/CBS: nota da Syara sem grupo IBS/CBS (terreno sem
+   assert.equal(normalizarConfigIbsCbs({ ativo: false, nbs: "110012100" }).nbs, "110012100");
+   assert.throws(() => normalizarConfigIbsCbs({ ativo: false, nbs: "123" }), /NBS/);
+ });
++
++test("retenções padrão do cliente: normalização", async () => {
++  const { normalizarRetencoesCliente } = await import("../src/lib/nfse/retencoes-cliente");
++  assert.equal(normalizarRetencoesCliente(null), null);
++  assert.equal(normalizarRetencoesCliente({ issRetido: false, irrfPerc: "", tipoRetencao: "" }), null);
++  assert.deepEqual(normalizarRetencoesCliente({ issRetido: true, irrfPerc: "1,5", tipoRetencao: "" }), { issRetido: true, irrfPerc: 1.5, tipoRetencao: null });
++  assert.deepEqual(normalizarRetencoesCliente({ issRetido: false, irrfPerc: 0, tipoRetencao: "3" }), { issRetido: false, irrfPerc: 0, tipoRetencao: "3" }); // 0 = este cliente não retém IRRF
++  assert.throws(() => normalizarRetencoesCliente({ irrfPerc: "20" }), /IRRF/);
++  assert.throws(() => normalizarRetencoesCliente({ tipoRetencao: "99" }), /inválido/);
++});
+-- 
+2.43.0
+

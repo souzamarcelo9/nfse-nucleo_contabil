@@ -21,6 +21,7 @@ import { EventoCampos } from "@/components/EventoCampos";
 import { EVENTO_VAZIO, eventoObrigatorio, normalizarEvento } from "@/lib/nfse/evento";
 import { ENDERECO_VAZIO, faltasEnderecoNacional, normalizarEndereco } from "@/lib/nfse/tomador";
 import type { AtvEvento, EnderecoTomador } from "@/lib/nfse/types";
+import { normalizarRetencoesCliente } from "@/lib/nfse/retencoes-cliente";
 import { exigeImovel, normalizarImovel } from "@/lib/nfse/imovel";
 
 const PASSOS = ["Pessoas", "Serviço", "Valores", "Revisão"];
@@ -36,6 +37,7 @@ export default function Emitir() {
   const [ev, setEv] = useState<AtvEvento>({ ...EVENTO_VAZIO });
   const [imCib, setImCib] = useState("");
   const [semIbs, setSemIbs] = useState(false);
+  const [retDoCliente, setRetDoCliente] = useState("");
   const [imEnd, setImEnd] = useState<EnderecoTomador>({ ...ENDERECO_VAZIO });
   const [codigos, setCodigos] = useState<{ lista: { c: string; aliquota: number | null }[]; parcial: boolean; doCache: boolean } | null>(null);
   const [buscandoCodigos, setBuscandoCodigos] = useState(false);
@@ -163,7 +165,11 @@ export default function Emitir() {
         : { tom: "aviso", t: `O município não retornou parametrização para este código (HTTP ${r.http}${r.mensagem ? `: ${r.mensagem}` : ""}). Pode ser só a consulta; a emissão confirma.` });
       } catch (e: any) { setConf({ tom: "erro", t: e.message }); }
   }
-  function aplicarCliente(c: any) { setT({ cpfCnpj: c.cpfCnpj || "", nome: c.nome || "", email: c.email || "", fone: c.telefone || "", im: c.inscricaoMunicipal || "", end: { ...ENDERECO_VAZIO, ...(c.endereco || {}) } }); setBusca(""); }
+  function aplicarCliente(c: any) {
+    // Retenções padrão do cliente (ex.: hospital retém ISS/IRRF; pessoa física não): pré-carregam, mas continuam editáveis.
+    setIssRetido(c.retencoes?.issRetido === true); setIrrfPerc(c.retencoes?.irrfPerc != null ? String(c.retencoes.irrfPerc) : null); setTipoRet(c.retencoes?.tipoRetencao ?? null);
+    setRetDoCliente(c.retencoes ? c.nome || "cliente" : "");
+    setT({ cpfCnpj: c.cpfCnpj || "", nome: c.nome || "", email: c.email || "", fone: c.telefone || "", im: c.inscricaoMunicipal || "", end: { ...ENDERECO_VAZIO, ...(c.endereco || {}) } }); setBusca(""); }
   const cnpjQ = useConsultaCnpj();
   const usarDadosReceita = (r: DadosReceita) => { setT((x) => ({ ...x, nome: r.razaoSocial || x.nome, email: r.email || x.email, fone: r.telefone || x.fone, end: { ...ENDERECO_VAZIO, ...r.endereco } })); cnpjQ.limpar(); };
   async function emitir() {
@@ -176,11 +182,11 @@ export default function Emitir() {
         setReenvio(null);
       }
       if (r.status === "autorizada" && salvarCliente && doc && !clientes.dados.some((c) => (c.cpfCnpj || "") === doc)) {
-        await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, inscricaoMunicipal: t.im.replace(/\D/g, ""), endereco: normalizarEndereco(t.end) ?? null, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
+        await addDoc(collection(db(), `escritorios/${escritorioId}/clientes`), { nome: t.nome, cpfCnpj: doc, email: t.email, telefone: t.fone, inscricaoMunicipal: t.im.replace(/\D/g, ""), endereco: normalizarEndereco(t.end) ?? null, retencoes: doc.length === 14 ? normalizarRetencoesCliente({ issRetido, irrfPerc: irrfEf > 0 ? irrfEf : null, tipoRetencao: ePau && tipoRetEf !== "0" ? tipoRetEf : null }) : null, empresaIds: [empresa!.id], criadoEm: serverTimestamp(), atualizadoEm: serverTimestamp(), criadoPor: "web" }).catch(() => {});
       }
     } catch (e: any) { setErro(e.message); setResultado(e.dados || null); } finally { setBusy(false); }
   }
-  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); setEv({ ...EVENTO_VAZIO }); setImCib(""); setSemIbs(false); setImEnd({ ...ENDERECO_VAZIO }); }
+  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); setEv({ ...EVENTO_VAZIO }); setImCib(""); setSemIbs(false); setRetDoCliente(""); setIssRetido(false); setIrrfPerc(null); setTipoRet(null); setImEnd({ ...ENDERECO_VAZIO }); }
 
   if (resultado?.status === "autorizada" || resultado?.status === "validada") return (
     <div className="card p-8 text-center space-y-4 max-w-xl mx-auto">
@@ -295,6 +301,7 @@ export default function Emitir() {
           )}
           <Campo rotulo="Discriminação do serviço" dica={`${disc.length}/1000`}><textarea className="input" rows={5} maxLength={1000} value={disc} onChange={(e) => setDisc(e.target.value)} placeholder="Ex.: Serviços de consultoria prestados em outubro/2026." /></Campo>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={issRetido} onChange={(e) => setIssRetido(e.target.checked)} /> ISS retido pelo tomador</label>
+          {retDoCliente && <p className="text-xs text-ink-500 -mt-1">Retenções carregadas do cadastro de <b>{retDoCliente}</b>. Altere aqui se esta nota for diferente.</p>}
           {ePau && (
             <Campo rotulo="Retenção de PIS/COFINS/CSLL" dica={doc.length === 14 ? "Tomador pessoa jurídica: escolha o tipo de retenção (padrão da empresa já selecionado)." : "Sem retenção: o tomador não é pessoa jurídica (CNPJ)."}>
               <select className="input" disabled={doc.length !== 14} value={tipoRetEf} onChange={(e) => setTipoRet(e.target.value)}>{Object.entries(TIPOS_RETENCAO).map(([k, t]) => <option key={k} value={k}>{t.rotulo}</option>)}</select>

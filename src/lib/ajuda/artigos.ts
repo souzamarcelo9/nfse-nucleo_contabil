@@ -139,6 +139,11 @@ Configuração: Empresas → editar → "IRRF retido padrão (%)" (ex.: 1,5). Na
 No Emissor Nacional só vale para empresas NÃO optantes do Simples (o Simples não retém IRRF nesta nota). Na Nota Paulistana o valor sai em ValorIR. O percentual correto depende do serviço e do tomador — confirme com o contador.`,
   },
   {
+    id: "retencoes-por-cliente", titulo: "Cliente que retém e cliente que não retém (pessoa física x hospital/empresa)",
+    tags: ["retenção por cliente", "retém iss", "iss retido", "hospital", "pessoa física", "pessoa jurídica", "retido", "não retido", "padrão do cliente", "mesma empresa vários clientes"],
+    texto: `Quando a mesma empresa atende clientes que retêm impostos (ex.: hospital) e clientes que não retêm (pessoa física), cadastre as retenções no próprio cliente: Clientes → abrir o cliente (pessoa jurídica) → "Retenções padrão deste cliente": marque "Este cliente retém o ISS", informe o IRRF (%) e, na Nota Paulistana, o tipo de retenção de PIS/COFINS/CSLL. Ao escolher esse cliente na emissão, os campos já vêm preenchidos; para pessoa física nada é retido. Em qualquer nota dá para alterar: "ISS retido pelo tomador" e "IRRF retido (%)" são editáveis na emissão. Na primeira nota emitida para um cliente novo, a opção "salvar cliente" já guarda as retenções usadas. Quais retenções valem para cada cliente deve ser confirmado com o contador.`,
+  },
+  {
     id: "retencao-pis-cofins-csll", titulo: "Retenção de PIS/COFINS/CSLL (Lucro Presumido)",
     tags: ["pis", "cofins", "csll", "retenção", "contribuições sociais retidas", "lucro presumido", "retido", "não retido"],
     texto: `Nota Paulistana: na emissão escolha o tipo de retenção; o sistema calcula sobre o valor bruto (PIS 0,65%, COFINS 3%, CSLL 1% — alíquotas padrão, confirmar com o contador) e envia a soma como "Contribuições Sociais Retidas" num campo só, como o emissor da Prefeitura. PIS e COFINS não aparecem destacados.

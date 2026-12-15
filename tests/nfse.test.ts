@@ -183,3 +183,13 @@ test("NBS independente do IBS/CBS: nota da Syara sem grupo IBS/CBS (terreno sem 
   assert.equal(normalizarConfigIbsCbs({ ativo: false, nbs: "110012100" }).nbs, "110012100");
   assert.throws(() => normalizarConfigIbsCbs({ ativo: false, nbs: "123" }), /NBS/);
 });
+
+test("retenções padrão do cliente: normalização", async () => {
+  const { normalizarRetencoesCliente } = await import("../src/lib/nfse/retencoes-cliente");
+  assert.equal(normalizarRetencoesCliente(null), null);
+  assert.equal(normalizarRetencoesCliente({ issRetido: false, irrfPerc: "", tipoRetencao: "" }), null);
+  assert.deepEqual(normalizarRetencoesCliente({ issRetido: true, irrfPerc: "1,5", tipoRetencao: "" }), { issRetido: true, irrfPerc: 1.5, tipoRetencao: null });
+  assert.deepEqual(normalizarRetencoesCliente({ issRetido: false, irrfPerc: 0, tipoRetencao: "3" }), { issRetido: false, irrfPerc: 0, tipoRetencao: "3" }); // 0 = este cliente não retém IRRF
+  assert.throws(() => normalizarRetencoesCliente({ irrfPerc: "20" }), /IRRF/);
+  assert.throws(() => normalizarRetencoesCliente({ tipoRetencao: "99" }), /inválido/);
+});
