@@ -20,12 +20,20 @@ import { BotaoLupa, CartaoCnpj, useConsultaCnpj, type DadosReceita } from "@/com
 import { EventoCampos } from "@/components/EventoCampos";
 import { EVENTO_VAZIO, eventoObrigatorio, normalizarEvento } from "@/lib/nfse/evento";
 import { ENDERECO_VAZIO, faltasEnderecoNacional, normalizarEndereco } from "@/lib/nfse/tomador";
-import type { AtvEvento, EnderecoTomador } from "@/lib/nfse/types";
+import type { AtvEvento, EnderecoTomador, Empresa, ServicoFavorito } from "@/lib/nfse/types";
 import { normalizarRetencoesCliente } from "@/lib/nfse/retencoes-cliente";
 import { exigeImovel, normalizarImovel } from "@/lib/nfse/imovel";
 
 const PASSOS = ["Pessoas", "Serviço", "Valores", "Revisão"];
 const novoId = () => (crypto.randomUUID?.() || `${Date.now()}${Math.random()}`).replace(/[^A-Za-z0-9]/g, "").padEnd(24, "0");
+
+/** Favorito que preenche a nota sozinho: o único favorito, ou o que bate com o serviço padrão da empresa. */
+function favoritoPadrao(e: Empresa): ServicoFavorito | undefined {
+  const favs = e.servicosFavoritos || [];
+  if (favs.length === 1) return favs[0];
+  if (e.cTribNacPadrao) return favs.find((f) => f.cTribNac === e.cTribNacPadrao);
+  return undefined;
+}
 
 export default function Emitir() {
   const { escritorioId, empresa, podeEmitir } = useApp();
@@ -98,10 +106,11 @@ export default function Emitir() {
     const s = empresa.cTribNacPadrao ? servicoPorCodigo(empresa.cTribNacPadrao) : undefined;
     if (s) setServ(s);
     const c = empresa.paulistana;
-    const favs = empresa.servicosFavoritos || [];
-    if (empresa.emissor === "paulistana" && favs.length === 1) { // um só favorito: já vem preenchido
-      if (favs[0].discriminacao) setDisc(favs[0].discriminacao);
-      if (favs[0].valor) setValor(String(favs[0].valor).replace(".", ","));
+    const fav = favoritoPadrao(empresa);
+    if (fav) { // texto padrão do favorito já vem preenchido (Nacional e Paulistana)
+      if (fav.discriminacao) setDisc(fav.discriminacao);
+      if (fav.valor) setValor(String(fav.valor).replace(".", ","));
+      if (!s && empresa.emissor !== "paulistana") { const sf = servicoPorCodigo(fav.cTribNac); if (sf) setServ(sf); if (fav.cTribMun) setCTribMun(fav.cTribMun); }
     }
     if (empresa.emissor === "paulistana") setPau({ codigoServico: c?.codigoServico || "", aliquota: String(c?.aliquota ?? 2), nbs: c?.nbs || "", cClassTrib: c?.cClassTrib || "", cIndOp: c?.cIndOp || "" });
   }
@@ -186,7 +195,7 @@ export default function Emitir() {
       }
     } catch (e: any) { setErro(e.message); setResultado(e.dados || null); } finally { setBusy(false); }
   }
-  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); setDisc(""); setValor(""); setErro(""); setConf(null); setEv({ ...EVENTO_VAZIO }); setImCib(""); setSemIbs(false); setRetDoCliente(""); setIssRetido(false); setIrrfPerc(null); setTipoRet(null); setImEnd({ ...ENDERECO_VAZIO }); }
+  function nova() { chave.current = novoId(); setResultado(null); setPasso(0); setT({ cpfCnpj: "", nome: "", email: "", fone: "", im: "", end: { ...ENDERECO_VAZIO } }); { const fp = empresa ? favoritoPadrao(empresa) : undefined; setDisc(fp?.discriminacao || ""); setValor(fp?.valor ? String(fp.valor).replace(".", ",") : ""); } setErro(""); setConf(null); setEv({ ...EVENTO_VAZIO }); setImCib(""); setSemIbs(false); setRetDoCliente(""); setIssRetido(false); setIrrfPerc(null); setTipoRet(null); setImEnd({ ...ENDERECO_VAZIO }); }
 
   if (resultado?.status === "autorizada" || resultado?.status === "validada") return (
     <div className="card p-8 text-center space-y-4 max-w-xl mx-auto">
@@ -260,11 +269,11 @@ export default function Emitir() {
               <div className="flex gap-2"><input className="input" maxLength={3} inputMode="numeric" value={mun} onChange={(e) => { setCTribMun(e.target.value.replace(/\D/g, "")); setConf(null); }} /><button type="button" className="btn-secondary !px-3 text-xs" onClick={conferir} disabled={!mun}>Conferir</button></div></Campo>
             </>)}
           </div>
-          {ePau && (empresa.servicosFavoritos?.length ?? 0) > 0 && (
+          {(empresa.servicosFavoritos?.length ?? 0) > 0 && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-ink-500">Usar favorito:</span>
+              <span className="text-ink-500">Usar texto do favorito:</span>
               {empresa.servicosFavoritos!.map((f) => (
-                <button key={f.id} type="button" className="btn-secondary !px-2.5 !py-1 text-xs" onClick={() => { if (f.discriminacao) setDisc(f.discriminacao); if (f.valor) setValor(String(f.valor).replace(".", ",")); }}>{f.apelido}</button>
+                <button key={f.id} type="button" className="btn-secondary !px-2.5 !py-1 text-xs" onClick={() => { if (f.discriminacao) setDisc(f.discriminacao); if (f.valor) setValor(String(f.valor).replace(".", ",")); if (!ePau) { const sf = servicoPorCodigo(f.cTribNac); if (sf) setServ(sf); setCTribMun(f.cTribMun ?? ""); setConf(null); } }}>{f.apelido}</button>
               ))}
             </div>
           )}
